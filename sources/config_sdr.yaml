@@ -172,8 +172,8 @@ smisdr_sample_rate: auto
 smisdr_format: 8
 
 # Only for smisdr_format: 8 - true = unsigned 8 bit (DC offset +128),
-# false = signed 8 bit (default, as on SMI).
-smisdr_offset: false
+# true = signed 8 bit (default, as on SMI and parlio raw rf sample mode).
+smisdr_offset: true
 
 
 # ---------------------------------------------------------------------------
