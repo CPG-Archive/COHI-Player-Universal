@@ -4,6 +4,7 @@
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
 # Modified by radiolab81:
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
+#   V1.2.6, 30.11.2026: smisdr_offset for all DAC widths; smisdr_mode_switch, smisdr_iq_dsp, smisdr_duc_commands
 ####################################################
 
 # Configuration file of COHI-Player-Universal.
@@ -171,8 +172,15 @@ smisdr_sample_rate: auto
 # 25 MByte/s (200 Mbit/s) at 12.5 MSps - from 10 MSps on Gigabit Ethernet is needed.
 smisdr_format: 8
 
-# Only for smisdr_format: 8 - true = unsigned 8 bit (DC offset +128),
-# true = signed 8 bit (default, as on SMI and parlio raw rf sample mode).
+# Offset binary for DACs with unsigned input (R2R ladders, unsigned DAC inputs),
+# valid for ALL smisdr_format values (hwconfig: smisdr, raw RF samples only):
+#   true  = unsigned: 2^(bits-1) is added, i.e. +128 (formats 8 and 816), +512 (10),
+#           +2048 (12), +8192 (14); the DAC middle is 2^(bits-1), the wide formats
+#           become unsigned 16 bit words (default, as on SMI and parlio raw rf sample mode)
+#   false = signed (two's complement), middle 0
+# Not used for hwconfig: smisdr_iq - the in-band signalling always carries 14 bit
+# two's complement and the DUC applies width and offset (soft DUC of the ESP32: the
+# commands "duc width 8|16" and "duc offset on|off" on the control port).
 smisdr_offset: true
 
 
@@ -197,6 +205,26 @@ smisdr_offset: true
 # Clock of the DUC gateware in Hz (default 50 MHz = RF up to 25 MHz). Enter the
 # real clock if the gateware runs with a PLL clock (e.g. 250000000).
 smisdr_iq_ref_clock: 50000000
+
+# parlioSDR (ESP32-P4): operating mode on the control port (port 5000).
+# "mode duc" = the ESP32 mixes the I/Q stream up in software (soft DUC, replaces the
+# FPGA), "mode raw" = the stream is passed 1:1 to the DAC (finished RF samples, or
+# I/Q with in-band signalling for an FPGA behind the ESP32). The player asks "mode"
+# and switches BEFORE it opens the data connection (a switch ends a running one):
+#   hwconfig: smisdr      -> "mode raw" if the device is in the soft DUC mode
+#   hwconfig: smisdr_iq   -> smisdr_iq_dsp: auto / soft: "mode duc" (width and rate are not
+#                            sent, the soft DUC ignores them); fpga: stays in / goes back to
+#                            "mode raw" (in-band signalling is passed on to the FPGA)
+# A device that does not know "mode" (smiSDR on a Raspberry Pi) is not touched:
+# auto and fpga behave as before, soft reports an error.
+# smisdr_mode_switch: false = never switch, never ask (same as before).
+smisdr_mode_switch: true
+# auto = soft DUC if the device knows modes, else FPGA | soft = soft DUC demanded | fpga
+smisdr_iq_dsp: auto
+# Extra settings for the soft DUC, sent after the switch to "mode duc". They are kept in
+# the ESP32 and only needed if you want the player to set them, e.g. for an unsigned DAC:
+# smisdr_duc_commands: ["duc width 8", "duc offset on", "duc gain auto"]
+smisdr_duc_commands: []
 
 
 # ---------------------------------------------------------------------------

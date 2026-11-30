@@ -1,7 +1,7 @@
 # COHI-Player-Universal
 
 
-**Version 1.2.5** · License: [GPL-3.0](LICENSE)
+**Version 1.2.6** · License: [GPL-3.0](LICENSE)
 
 Original author: Claus Peter Gallenmiller (v1.0.0, [CPG-Archive/COHI-Player-Universal](https://github.com/CPG-Archive/COHI-Player-Universal)).
 Extensions by radiolab81:
@@ -14,6 +14,7 @@ Extensions by radiolab81:
 - **v1.2.3** (22.11.2026, RL81): basic support for I/Q baseband streaming with in-band signaling for smiSDR (gateware: FPGA DUC) added 
 - **v1.2.4** (23.11.2026, RL81): real-time pacing also in the pure COHI-Player mode (WAV only, no live channels) of `cohi_native_upconverter`; pacing lead raised to 100 ms and reset threshold to 250 ms in all modes (also `smisdr_iq`) for smoother playback with smiSDR / parlioSDR
 - **v1.2.5** (26.11.2026, CPG): installer: optional download of sample files (list in `installer/sample_files.txt`) to check the function right after the installation, optional installation of the AMWaveSynthPropagationSimulator, update check and self-update, German/English user interface (`--lang`)
+- **v1.2.6** (30.11.2026, RL81): parlioSDR operating mode on the control port: the player switches between `mode raw` (finished RF samples, `smisdr`) and `mode duc` (soft DUC of the ESP32, `smisdr_iq`) by itself, before it opens the data connection (`smisdr_mode_switch`, `smisdr_iq_dsp`, `smisdr_duc_commands`, new module `smisdr_modes.py`); `smisdr_offset` (offset binary for unsigned DACs) now acts on all DAC widths of `smisdr` (8, 816, 10, 12 and 14 bit); unit tests in `sources/tests`
 
   
 COHI-Player turns a Raspberry Pi or PC into a small "broadcast station" for vintage radios. It replays recordings of complete AM broadcast bands and/or current internet radio streams on several freely selectable carrier frequencies at the same time, so that an old receiver can be tuned across the dial just like in its day. 
@@ -434,8 +435,11 @@ In COHI-Player+Stream the LO frequency and sample rate are taken from the WAV re
 | `smisdr_data_port`, `smisdr_control_port` | TCP ports for the sample stream (default `1234`) and the width/rate commands (default `5000`). `smisdr_control_port: 0` switches the control port off, see 5.5 |
 | `smisdr_sample_rate` | Output sample rate in MSps: `5`, `10`, `12.5` or `auto` (the lowest of these rates at which the recording fits) |
 | `smisdr_format` | `8` = 8 bit native (int8), `816` = 8 bit values in 16 bit words (int16, little endian), `10` / `12` / `14` = DAC with 10 / 12 / 14 bit as int16 (little endian, full scale ±511 / ±2047 / ±8191), see 5.5 |
-| `smisdr_offset` | Only with `smisdr_format: 8`: `true` = unsigned 8 bit (DC offset +128), `false` = signed (default) |
+| `smisdr_offset` | Offset binary for DACs with unsigned input, for **all** `smisdr_format` values: `true` = unsigned (`2^(bits-1)` is added: +128 for `8` / `816`, +512 / +2048 / +8192 for `10` / `12` / `14`), `false` = signed (two's complement). Only for raw RF samples (`hwconfig: smisdr`); not used for `smisdr_iq` |
 | `smisdr_iq_ref_clock` | Only for `hwconfig: smisdr_iq`: clock of the DUC gateware in Hz (default `50000000`), see 5.5.1 |
+| `smisdr_mode_switch` | parlioSDR: switch the operating mode on the control port (default `true`), see "parlioSDR: operating mode" below. `false` = never ask, never switch |
+| `smisdr_iq_dsp` | Only for `hwconfig: smisdr_iq`: `auto` (default) = soft DUC of the ESP32 if the device knows modes, else FPGA; `soft` = soft DUC demanded; `fpga` = keep the device in `mode raw` so that the in-band signalling reaches an FPGA |
+| `smisdr_duc_commands` | Only for `hwconfig: smisdr_iq`: extra settings for the soft DUC, sent after the switch, e.g. `["duc width 8", "duc offset on"]` |
 | `fl2k_cpp_upconverter_path` | Optional path to `cohi_native_upconverter` (is used for smisdr as well) |
 | `fl2k_live_gain_shift` | Level of the COHI-Stream part, same meaning as for FL2K (see above) |
 
@@ -547,15 +551,28 @@ The digital upconversion is done by the same C++ tool as for FL2K (`cohi_native_
 
 Which rate is possible depends on the recording: the highest signal frequency (centre frequency + sample rate / 2) must lie below 95 % of the Nyquist frequency of the output rate, i.e. below approx. 2.4 MHz at 5 MSps, 4.75 MHz at 10 MSps and 5.9 MHz at 12.5 MSps. Longwave and mediumwave recordings need only 5 MSps. If the recording does not fit the configured rate, an error is shown; `smisdr_sample_rate: auto` chooses the rate automatically.
 
+**parlioSDR: operating mode.** parlioSDR has two modes on its control port: `mode duc` (the ESP32 mixes the I/Q stream up in software and replaces the FPGA) and `mode raw` (the stream goes 1:1 to the DAC: finished RF samples, or I/Q with in-band signalling for a real FPGA behind the ESP32). The player asks `mode` and switches by itself, *before* it opens the data connection (a switch ends a running data connection; the answer comes after the switch is complete, `mode raw` can take up to 3 s):
+
+| `hwconfig` / `smisdr_iq_dsp` | device in `raw` | device in `duc` | device without modes (smiSDR on a Pi) |
+|---|---|---|---|
+| `smisdr` | as is, then `width`, `rate` | `mode raw`, then `width`, `rate` | `width`, `rate` as before |
+| `smisdr_iq`, `auto` (default) | `mode duc`, no width / rate, then `smisdr_duc_commands` | as is, `smisdr_duc_commands` | `width 16`, `rate` as before |
+| `smisdr_iq`, `soft` | as `auto` | as `auto` | **error** (no software DUC) |
+| `smisdr_iq`, `fpga` | `width 16`, `rate` | `mode raw`, then `width 16`, `rate` | as before |
+
+In the soft DUC mode `width` and `rate` are not sent (the device ignores them, the rate comes from the in-band command `R`). DAC width, offset and gain of the soft DUC are settings of the ESP32 (`duc width 8|16`, `duc offset on|off`, `duc gain auto|<x>`); they stay there or are sent with every start through `smisdr_duc_commands`. With `smisdr_control_port: 0` or `smisdr_mode_switch: false` nothing is asked or switched.
+
 **Hardware with a fixed configuration:** if the target hardware is already set to its rate and width and has no (or no needed) control port, set `smisdr_control_port: 0`. The player then starts without touching port 5000 - no width/rate commands are sent and the control port is not tested at start. Because nothing can be set on the device any more, `smisdr_sample_rate` must then be given explicitly (not `auto`) and, together with `smisdr_format`, has to match the hardware; recordings that do not fit the fixed rate are reported as an error.
 
 **Sample formats and DAC width:**
 
 | `smisdr_format` | Command `width` | Data on the data port |
 |---|---|---|
-| `8` | 8 | int8, ±127 (optionally unsigned with `smisdr_offset: true`) |
-| `816` | 16 | int16 little endian, values in the 8 bit range (±127) |
-| `10` / `12` / `14` | 16 | int16 little endian, full scale ±511 / ±2047 / ±8191 |
+| `8` | 8 | int8, ±127 (with `smisdr_offset: true` unsigned 1…255) |
+| `816` | 16 | int16 little endian, values in the 8 bit range (±127; with `smisdr_offset: true` 1…255) |
+| `10` / `12` / `14` | 16 | int16 little endian, full scale ±511 / ±2047 / ±8191 (with `smisdr_offset: true` unsigned 16 bit words 1…1023 / 1…4095 / 1…16383) |
+
+**Offset binary (`smisdr_offset: true`)** adds the middle of the range, `2^(bits-1)`, to the signed samples (128 / 128 / 512 / 2048 / 8192), so that the DAC middle, i.e. silence and the pause, is that value. It acts on every format in the same way; with `smisdr_format: 8` it is the former "DC offset +128". The in-band signalling of `smisdr_iq` is not affected (always 14 bit two's complement; the DUC applies width and offset).
 
 With `10`, `12` and `14`, `cohi_native_upconverter --output-bits N` scales the already existing mixer result to the larger full scale. At the same signal level the waveform is therefore identical to the 8 bit output (the 8 bit output equals the N bit output shifted right), only the quantisation is finer. The debug windows always receive an 8 bit copy.
 
