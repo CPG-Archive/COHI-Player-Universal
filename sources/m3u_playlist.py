@@ -2,6 +2,8 @@
 # COHI-Player-Universal
 # V1.2.0, 12.11.2026
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
+# Modified by radiolab81:
+#   V1.2.8, 01.12.2026: Added AM / AM Stereo support to the playlist
 ####################################################
 
 from dataclasses import dataclass, field
@@ -27,6 +29,7 @@ class Channel:
     carrier_freq_hz: float
     tracks: list = field(default_factory=list)
     bandwidth_khz: float = None
+    modulation: str = None          # None (= list default) / "am" / "cquam"
 
 
 @dataclass
@@ -39,6 +42,7 @@ class PlaylistParams:
     samplerate_khz: float = None
     silence_s: float = None
     moddepth: float = None
+    modulation: str = None          # default for all stations: "am" / "cquam"
     fileprefix_key: str = "FILEPREFIX"
     warnings: list = field(default_factory=list)
 
@@ -57,7 +61,7 @@ class PlaylistParams:
     def is_empty(self):
         return all(getattr(self, name) is None for name in (
             "reclength_s", "bw_khz", "outputfile", "fileprefix", "lofreq_khz",
-            "samplerate_khz", "silence_s", "moddepth"))
+            "samplerate_khz", "silence_s", "moddepth", "modulation"))
 
 
 _EXTPARAM_RE = re.compile(r"^#EXTPARAM_([A-Za-z0-9_]+)\s*:\s*(.*)$")
@@ -86,6 +90,13 @@ def _parse_mod_depth(text):
     return value
 
 
+def _parse_modulation(text):
+    value = text.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
+    if value in ("am", "cquam"):
+        return value
+    raise ValueError(text)
+
+
 def _positive(value):
     if value <= 0:
         raise ValueError(value)
@@ -98,10 +109,12 @@ def _apply_extparam(params, key, value, channel, line_no):
         if channel is not None:
             if key == "BW":
                 channel.bandwidth_khz = _positive(_parse_number(value))
+            elif key == "MODE":
+                channel.modulation = _parse_modulation(value)
             else:
                 params.warnings.append(
                     f"line {line_no}: #EXTPARAM_{key} inside a station block ignored "
-                    f"(only BW may be set per station)")
+                    f"(only BW and MODE may be set per station)")
             return
         if key == "RECLENGTH":
             params.reclength_s = _positive(_parse_duration_seconds(value))
@@ -123,6 +136,8 @@ def _apply_extparam(params, key, value, channel, line_no):
             params.silence_s = silence
         elif key == "MODDEPTH":
             params.moddepth = _parse_mod_depth(value)
+        elif key == "MODE":
+            params.modulation = _parse_modulation(value)
         else:
             params.warnings.append(f"line {line_no}: unknown parameter #EXTPARAM_{key} ignored")
     except ValueError:
@@ -269,6 +284,8 @@ def _param_lines(params):
         lines.append(f"#EXTPARAM_SILENCE: {_format_number(params.silence_s)}")
     if params.moddepth is not None:
         lines.append(f"#EXTPARAM_MODDEPTH: {_format_number(params.moddepth)}")
+    if params.modulation is not None:
+        lines.append(f"#EXTPARAM_MODE: {params.modulation.upper()}")
     return lines
 
 
@@ -281,6 +298,8 @@ def write_combined_playlist(channels, path, encoding="utf-8", params=None):
         lines.append(f"#PLAYLIST: {channel.name}")
         if channel.bandwidth_khz is not None:
             lines.append(f"#EXTPARAM_BW: {_format_number(channel.bandwidth_khz)}")
+        if channel.modulation is not None:
+            lines.append(f"#EXTPARAM_MODE: {channel.modulation.upper()}")
         lines.append("")
         freq_khz = channel.carrier_freq_hz / 1000.0
         if freq_khz == int(freq_khz):

@@ -10,6 +10,7 @@
 //   V1.2.4, 23.11.2026: real-time pacing also in the pure WAV mode (no live channels), same
 //                       mechanism as the live output thread; lead 100 ms / reset threshold
 //                       250 ms in both modes
+//   V1.2.8, 01.12.2026: Added Motorola C-QUAM transmission mode
 ////////////////////////////////////////////////////
 
 #include <cstdint>
@@ -21,6 +22,10 @@
 #include <vector>
 #include <string>
 #include <chrono>
+#include <cctype>
+#include <algorithm>
+
+#include "cquam.h"
 
 #ifdef _WIN32
 #include <io.h>
@@ -49,6 +54,7 @@ struct LiveChannelArg {
     int udp_port = 0;
     double freq_hz = 0.0;
     double audio_rate_hz = 0.0;
+    bool cquam = false;          // C-QUAM Stereo (2 x u8 interleaved) statt AM mono
 };
 
 struct Args {
@@ -208,15 +214,29 @@ bool parse_args(int argc, char** argv, Args& out) {
             std::string spec = argv[++i];
             size_t p1 = spec.find(':');
             size_t p2 = (p1 == std::string::npos) ? std::string::npos : spec.find(':', p1 + 1);
+            size_t p3 = (p2 == std::string::npos) ? std::string::npos : spec.find(':', p2 + 1);
             if (p1 == std::string::npos || p2 == std::string::npos) {
                 std::fprintf(stderr, "cohi_native_upconverter: ungueltiges --live-channel-Format "
-                             "(erwartet udp_port:freq_hz:audio_rate_hz): %s\n", spec.c_str());
+                             "(erwartet udp_port:freq_hz:audio_rate_hz[:cquam]): %s\n", spec.c_str());
                 return false;
             }
             LiveChannelArg ch;
             ch.udp_port = std::atoi(spec.substr(0, p1).c_str());
             ch.freq_hz = std::atof(spec.substr(p1 + 1, p2 - p1 - 1).c_str());
-            ch.audio_rate_hz = std::atof(spec.substr(p2 + 1).c_str());
+            if (p3 == std::string::npos) {
+                ch.audio_rate_hz = std::atof(spec.substr(p2 + 1).c_str());
+            } else {
+                ch.audio_rate_hz = std::atof(spec.substr(p2 + 1, p3 - p2 - 1).c_str());
+                std::string mode = spec.substr(p3 + 1);
+                for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (mode == "cquam") {
+                    ch.cquam = true;
+                } else if (mode != "am") {
+                    std::fprintf(stderr, "cohi_native_upconverter: unbekannter Modus '%s' "
+                                 "(erlaubt: am, cquam)\n", mode.c_str());
+                    return false;
+                }
+            }
             out.live_channels.push_back(ch);
         } else if (arg == "--live-gain-shift") {
             if (i + 1 >= argc) return false;
@@ -282,6 +302,12 @@ struct LiveChannel {
 
     double freq_hz = 0.0;
     std::atomic<float> external_gain{1.0f};
+
+    // C-QUAM (Stereo): Ring enthaelt interleaved u8 L,R (2 Byte pro Abtastwert)
+    bool cquam = false;
+    cquam::Stage cq;
+    uint8_t pending_byte = 0;      // nur im Empfangs-Thread: halbes Stereo-Sample
+    bool has_pending = false;
 };
 
 struct LiveCarrierState {
@@ -290,6 +316,7 @@ struct LiveCarrierState {
     std::vector<float> cos_delta;
     std::vector<float> sin_delta;
     std::vector<float> mod_register;
+    std::vector<float> mod_im;       // nur C-QUAM: Quadraturanteil der Huellkurve
 
     void resize(size_t n) {
         cos_val.assign(n, 1.0f);
@@ -297,6 +324,7 @@ struct LiveCarrierState {
         cos_delta.assign(n, 1.0f);
         sin_delta.assign(n, 0.0f);
         mod_register.assign(n, 0);
+        mod_im.assign(n, 0.0f);
     }
 
     void set_frequency(size_t i, double freq_hz, double target_rate) {
@@ -465,18 +493,34 @@ struct SfericsState {
 
 void* live_channel_receiver(void* arg) {
     LiveChannel* ch = static_cast<LiveChannel*>(arg);
-    uint8_t buf[4096];
+    uint8_t buf[4098];
     while (true) {
-        ssize_t n = recv(ch->sock, buf, sizeof(buf), 0);
+        // C-QUAM: der Ring muss immer ganze Stereo-Samples (2 Byte) enthalten, sonst
+        // vertauschen sich L und R. Ein ungerader Rest eines Datagramms wird fuer das
+        // naechste Datagramm aufgehoben.
+        size_t off = 0;
+        if (ch->cquam && ch->has_pending) {
+            buf[0] = ch->pending_byte;
+            ch->has_pending = false;
+            off = 1;
+        }
+        ssize_t n = recv(ch->sock, buf + off, 4096, 0);
         if (n > 0) {
+            size_t total = off + static_cast<size_t>(n);
+            if (ch->cquam && (total & 1u)) {
+                ch->pending_byte = buf[total - 1];
+                ch->has_pending = true;
+                --total;
+            }
             uint32_t head = ch->head.load(std::memory_order_relaxed);
             uint32_t tail = ch->tail.load(std::memory_order_acquire);
             uint32_t used = head - tail;
             uint32_t free_space = LiveChannel::RING_SIZE - used;
-            size_t to_write = std::min(static_cast<size_t>(n), static_cast<size_t>(free_space));
+            size_t to_write = std::min(total, static_cast<size_t>(free_space));
+            if (ch->cquam) to_write &= ~static_cast<size_t>(1);
 
-            if (to_write < static_cast<size_t>(n)) {
-                ch->overflow_count.fetch_add(static_cast<uint64_t>(n) - to_write,
+            if (to_write < total) {
+                ch->overflow_count.fetch_add(static_cast<uint64_t>(total) - to_write,
                                               std::memory_order_relaxed);
             }
 
@@ -491,6 +535,10 @@ void* live_channel_receiver(void* arg) {
                 ch->head.store(head + static_cast<uint32_t>(to_write), std::memory_order_release);
             }
         } else {
+            if (off) {                       // Rest zurueckstellen, nichts verlieren
+                ch->pending_byte = buf[0];
+                ch->has_pending = true;
+            }
             usleep(1000);
         }
     }
@@ -510,6 +558,12 @@ LiveSetupResult setup_live_channels(const std::vector<LiveChannelArg>& specs,
     };
     std::vector<Prepared> prepared;
     for (const auto& spec : specs) {
+        if (spec.cquam && target_rate < 2.0 * spec.audio_rate_hz) {
+            std::fprintf(stderr, "cohi_native_upconverter: Live-Kanal Port %d: C-QUAM braucht "
+                         "eine Ausgangsrate von mindestens %.0f Hz (aktuell %.0f Hz) - Sender "
+                         "uebersprungen\n", spec.udp_port, 2.0 * spec.audio_rate_hz, target_rate);
+            continue;
+        }
         int sock = socket(AF_INET, SOCK_DGRAM, 0);
         if (sock < 0) {
             std::fprintf(stderr, "cohi_native_upconverter: Live-Kanal Port %d: "
@@ -539,6 +593,7 @@ LiveSetupResult setup_live_channels(const std::vector<LiveChannelArg>& specs,
         ch.udp_port = prepared[i].spec.udp_port;
         ch.sock = prepared[i].sock;
         ch.freq_hz = prepared[i].spec.freq_hz;
+        ch.cquam = prepared[i].spec.cquam;
         ch.samples_per_audio_sample = target_rate / prepared[i].spec.audio_rate_hz;
 
         result.carrier.set_frequency(i, prepared[i].spec.freq_hz, target_rate);
@@ -548,8 +603,9 @@ LiveSetupResult setup_live_channels(const std::vector<LiveChannelArg>& specs,
         pthread_detach(tid);
 
         std::fprintf(stderr, "cohi_native_upconverter: Live-Kanal auf UDP-Port %d bei %.0f Hz "
-                     "(Audiorate %.0f Hz)\n", prepared[i].spec.udp_port,
-                     prepared[i].spec.freq_hz, prepared[i].spec.audio_rate_hz);
+                     "(Audiorate %.0f Hz, %s)\n", prepared[i].spec.udp_port,
+                     prepared[i].spec.freq_hz, prepared[i].spec.audio_rate_hz,
+                     prepared[i].spec.cquam ? "C-QUAM Stereo" : "AM Mono");
     }
     return result;
 }
@@ -849,6 +905,11 @@ int main(int argc, char** argv) {
     }
     SfericsState sferics;
 
+    bool any_cquam = false;
+    for (const LiveChannel& ch : live_channels) any_cquam = any_cquam || ch.cquam;
+    cquam::PilotOscillator pilot_osc;
+    pilot_osc.init(args.target_rate);
+
     const size_t OUTPUT_BATCH_SIZE = 4096;
     std::vector<int16_t> out_buf(OUTPUT_BATCH_SIZE);
 
@@ -901,9 +962,48 @@ int main(int argc, char** argv) {
                 ++wav_ring_empty_count;
             }
 
+            const float pilot = any_cquam ? pilot_osc.next() : 0.0f;
             for (size_t i = 0; i < n_live_channels; ++i) {
                 LiveChannel& ch = live_channels[i];
                 ch.audio_phase += 1.0;
+                if (ch.cquam) {
+                    // --- C-QUAM: Stereo, 2 x 8 Bit, Pilot 25 Hz ---------------------
+                    if (ch.audio_phase >= ch.samples_per_audio_sample) {
+                        ch.audio_phase -= ch.samples_per_audio_sample;
+                        uint32_t lhead = ch.head.load(std::memory_order_acquire);
+                        uint32_t ltail = ch.tail.load(std::memory_order_relaxed);
+                        if (lhead - ltail < 2) {
+                            ++ch.starved_count;
+                            ch.cq.hold();
+                        } else {
+                            const float lf = (static_cast<int32_t>(
+                                ch.ring[ltail & (LiveChannel::RING_SIZE - 1)]) - 128) / 128.0f;
+                            const float rf = (static_cast<int32_t>(
+                                ch.ring[(ltail + 1) & (LiveChannel::RING_SIZE - 1)]) - 128) / 128.0f;
+                            ch.tail.store(ltail + 2, std::memory_order_release);
+
+                            float peak = std::max(std::fabs(lf), std::fabs(rf));
+                            ch.peak_hold *= PEAK_HOLD_DECAY_PER_SAMPLE;
+                            if (peak > ch.peak_hold) {
+                                ch.peak_hold = 0.995f * ch.peak_hold + 0.005f * peak;
+                            }
+                            float target_gain = 0.8f / (ch.peak_hold + 0.001f);
+                            ch.gain = 0.998f * ch.gain + 0.002f * target_gain;
+                            if (ch.gain > 8.0f) ch.gain = 8.0f;
+                            if (ch.gain < 0.1f) ch.gain = 0.1f;
+                            ch.cq.push(lf, rf);
+                        }
+                    }
+                    // gleicher Modulationsgrad wie der AM-Pfad (raw*gain*64/16384 = 0.5*gain)
+                    const float t = static_cast<float>(ch.audio_phase / ch.samples_per_audio_sample);
+                    float zr, zi;
+                    ch.cq.modulate(t, 0.5f * ch.gain, pilot, zr, zi);
+                    const float scale = 16384.0f * ch.external_gain.load(std::memory_order_relaxed);
+                    carrier.mod_register[i] = zr * scale;
+                    carrier.mod_im[i] = zi * scale;
+                    continue;
+                }
+                carrier.mod_im[i] = 0.0f;
                 if (ch.audio_phase < ch.samples_per_audio_sample) {
                     continue;
                 }
@@ -944,7 +1044,7 @@ int main(int argc, char** argv) {
                                + carrier.cos_val[i] * carrier.sin_delta[i];
                 carrier.cos_val[i] = new_cos;
                 carrier.sin_val[i] = new_sin;
-                live_mix_f += carrier.mod_register[i] * new_cos;
+                live_mix_f += carrier.mod_register[i] * new_cos - carrier.mod_im[i] * new_sin;
             }
             if (n_live_channels > 0) {
                 int32_t live_mix = static_cast<int32_t>(live_mix_f * live_scale);
@@ -964,6 +1064,7 @@ int main(int argc, char** argv) {
         }
 
         carrier.renormalize();
+        pilot_osc.renormalize();
 
         auto compute_ended_at = std::chrono::steady_clock::now();
 

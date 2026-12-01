@@ -2,12 +2,15 @@
 # COHI-Player-Universal
 # V1.2.0, 12.11.2026
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
+# Modified by radiolab81:
+#   V1.2.8, 01.12.2026: Added the option to choose between AM and AM Stereo (C-QUAM) in the station dialog.
 ####################################################
 
-from PyQt5.QtWidgets import QDialog, QFormLayout, QHBoxLayout, QLineEdit, QMessageBox, QPushButton
+from PyQt5.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLineEdit,
+                             QMessageBox, QPushButton)
 
 from i18n import tr
-from live_streams import LiveStation
+from live_streams import LiveStation, MODULATION_AM, MODULATION_CQUAM
 
 
 class StationEditDialog(QDialog):
@@ -29,7 +32,13 @@ class StationEditDialog(QDialog):
         self.url_edit = QLineEdit(station.url if station else "")
         layout.addRow(tr("Frequency (kHz):"), self.freq_edit)
         layout.addRow(tr("Bandwidth (kHz):"), self.bw_edit)
+        self.mod_combo = QComboBox()
+        self.mod_combo.addItem(tr("AM (mono)"), MODULATION_AM)
+        self.mod_combo.addItem(tr("C-QUAM (AM stereo)"), MODULATION_CQUAM)
+        if station is not None and station.modulation == MODULATION_CQUAM:
+            self.mod_combo.setCurrentIndex(1)
         layout.addRow(tr("Station name:"), self.name_edit)
+        layout.addRow(tr("Modulation:"), self.mod_combo)
         layout.addRow("URL:", self.url_edit)
         if station is not None and station.tracks and len(station.tracks) > 1:
             self.url_edit.setToolTip(tr(
@@ -80,4 +89,5 @@ class StationEditDialog(QDialog):
             raise ValueError(tr("Station name must not be empty"))
         if not url:
             raise ValueError(tr("URL must not be empty"))
-        return LiveStation(freq_khz * 1000.0, bw_khz * 1000.0, name, url, 0)
+        return LiveStation(freq_khz * 1000.0, bw_khz * 1000.0, name, url, 0,
+                           modulation=self.mod_combo.currentData())

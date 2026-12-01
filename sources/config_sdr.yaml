@@ -6,6 +6,7 @@
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
 #   V1.2.6, 30.11.2026: smisdr_offset for all DAC widths; smisdr_mode_switch, smisdr_iq_dsp, smisdr_duc_commands
 #   V1.2.7, 01.12.2026: #EXTPARAM_BW / Bandbreite is applied as low-pass filter in COHI-Stream
+#   V1.2.8, 01.12.2026: #EXTPARAM_MODE:AM|CQUAM for AM/AM-Stereo (Motorola C-QUAM) 
 ####################################################
 
 # Configuration file of COHI-Player-Universal.
@@ -234,21 +235,27 @@ smisdr_duc_commands: []
 
 # Station list. The format is chosen by the file extension:
 #  - .csv: semicolon-separated, columns Frequenz;Bandbreite;Programmname;URL,
-#          one URL per station
+#          one URL per station. Optional 5th column Modulation: AM (default)
+#          or C-QUAM (AM stereo, see README 2.6)
 #  - .m3u: extended M3U format, also used by COHI-Coder - the stations AND
 #          their playlists (files or web addresses) in ONE file. Per station:
 #            #PLAYLIST:<name>   #EXTGRP:<carrier in kHz>   [#EXTPARAM_BW:<kHz>]
+#                               [#EXTPARAM_MODE:AM|CQUAM]
 #            #EXTINF:-1,<artist>-<title>   followed by a file or web address
 #          Optional global header lines (before the first #PLAYLIST). They take
 #          PRIORITY over the values in this file; if one is missing, the value
 #          from this file or the default is used:
-#            #EXTPARAM_BW         audio bandwidth in kHz (low-pass applied to the stream audio in COHI-Stream)
+#            #EXTPARAM_BW         audio bandwidth in kHz: 4-pole low-pass in the ffmpeg
+#                                 decoder (100 Hz ... 10 kHz; default 4.5 kHz for AM,
+#                                 10 kHz for C-QUAM)
 #            #EXTPARAM_FILEPREFIX text put in front of every entry that is not
 #                                 already a full URL / absolute path
 #            #EXTPARAM_LOFREQ     LO frequency in kHz  } stemlab_live_lo_freq /
 #            #EXTPARAM_SAMPLERATE sample rate in kHz   } stemlab_live_sample_rate
 #                                 (only hwconfig: stemlab / smisdr_iq + COHI-Stream)
 #            #EXTPARAM_SILENCE    seconds of silence between two titles
+#            #EXTPARAM_MODE       AM (default) or CQUAM: modulation of all stations
+#                                 that have no #EXTPARAM_MODE of their own
 #            #EXTPARAM_MODDEPTH   modulation depth 0..1 (default 0.8); with
 #                                 FL2K / smisdr the live level changes in
 #                                 proportion to MODDEPTH/0.8 (relative to

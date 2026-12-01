@@ -6,6 +6,7 @@
 #   V1.1.0, 10.11.2026: smiSDR / parlioSDR output with 8 to 14 bit DAC formats
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
 #   V1.2.6, 30.11.2026: texts of the parlioSDR operating mode (mode raw / mode duc)
+#   V1.2.8, 01.12.2026: texts tx-mode AM or C-QUAM (AM-Stereo) added
 ####################################################
 
 TEXTS = {
@@ -42,6 +43,7 @@ TEXTS = {
     "Freq.": "Freq.",
     "BW": "BB",
     "Station": "Sender",
+    "Mode": "Modus",
     "connecting ({device}) ...": "verbinde ({device}) ...",
     "connected ({device}): {address}": "verbunden ({device}): {address}",
     "error: {message}": "Fehler: {message}",
@@ -52,6 +54,9 @@ TEXTS = {
     "No valid stations found in {file}.": "In {file} wurden keine gültigen Sender gefunden.",
     "Saving failed: {error}": "Speichern fehlgeschlagen: {error}",
     "Edit station": "Sender bearbeiten",
+    "Modulation:": "Modulation:",
+    "AM (mono)": "AM (Mono)",
+    "C-QUAM (AM stereo)": "C-QUAM (AM-Stereo)",
     "Delete station": "Sender löschen",
     "Please select a row in the table first.": "Bitte zuerst eine Zeile in der Tabelle auswählen.",
     "FATAL ERROR": "SCHWERER FEHLER",

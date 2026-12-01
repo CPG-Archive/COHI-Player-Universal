@@ -4,6 +4,7 @@
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
 # Modified by radiolab81:
 #   V1.2.7, 01.12.2026: station audio bandwidth is applied as low-pass filter (ffmpeg -af lowpass)
+#   V1.2.8, 01.12.2026: added Motorola C-QUAM transmission mode handling
 ####################################################
 
 import csv
@@ -30,6 +31,15 @@ REFERENCE_MODULATION_DEPTH = 0.8
 
 LIVE_AUDIO_RATE = 22050
 
+# C-QUAM (Motorola AM stereo): stereo, 2 x 8 bit PCM (u8, interleaved L,R), 88.2 kHz,
+# audio band-limited to 10 kHz; the 25 Hz pilot is generated in the upconverter.
+MODULATION_AM = "am"
+MODULATION_CQUAM = "cquam"
+LIVE_AUDIO_RATE_CQUAM = 88200       # 2x 44.1 kHz: image of a 10 kHz tone -47 dB instead of -26 dB
+CQUAM_AUDIO_BANDWIDTH_HZ = 10000      # default for C-QUAM stations without own bandwidth
+MAX_AUDIO_BANDWIDTH_HZ = 10000        # upper limit of the per-station audio low-pass
+MIN_AUDIO_BANDWIDTH_HZ = 100
+
 LIVE_UDP_BASE_PORT = 17000
 
 LAST_STATIONS_MARKER_FILE = "cohi_stream_last_stations.txt"
@@ -43,9 +53,11 @@ LIVE_HEALTH_CHECK_INTERVAL_S = 15.0
 
 class LiveStation:
     __slots__ = ("frequency_hz", "bandwidth_hz", "name", "url", "udp_port", "process",
-                 "concat_file_path", "tracks", "entries", "silence_s")
+                 "concat_file_path", "tracks", "entries", "silence_s", "modulation")
 
-    def __init__(self, frequency_hz, bandwidth_hz, name, url, udp_port):
+    def __init__(self, frequency_hz, bandwidth_hz, name, url, udp_port,
+                 modulation=MODULATION_AM):
+        self.modulation = modulation
         self.frequency_hz = frequency_hz
         self.bandwidth_hz = bandwidth_hz
         self.name = name
@@ -75,6 +87,18 @@ class StationList(list):
     def __init__(self, iterable=(), params=None):
         super().__init__(iterable)
         self.params = params
+
+
+def is_cquam(station):
+    return getattr(station, "modulation", MODULATION_AM) == MODULATION_CQUAM
+
+
+def live_channel_spec(station):
+    """Value of --live-channel for the upconverters: PORT:FREQ_HZ:AUDIO_RATE[:cquam]"""
+    if is_cquam(station):
+        return (f"{station.udp_port}:{int(round(station.frequency_hz))}:"
+                f"{LIVE_AUDIO_RATE_CQUAM}:cquam")
+    return f"{station.udp_port}:{int(round(station.frequency_hz))}:{LIVE_AUDIO_RATE}"
 
 
 def station_list_mod_depth(stations):
@@ -109,14 +133,18 @@ def _load_station_list_m3u(path):
 
     stations = StationList(params=params)
     for channel in channels:
+        modulation = channel.modulation or params.modulation or MODULATION_AM
         if channel.bandwidth_khz is not None:
             bandwidth_hz = channel.bandwidth_khz * 1000.0
         elif params.bw_khz is not None:
             bandwidth_hz = params.bw_khz * 1000.0
+        elif modulation == MODULATION_CQUAM:
+            bandwidth_hz = float(CQUAM_AUDIO_BANDWIDTH_HZ)
         else:
             bandwidth_hz = DEFAULT_STATION_BANDWIDTH_HZ
         entries = [apply_fileprefix(track.filename, params.fileprefix) for track in channel.tracks]
-        station = LiveStation(channel.carrier_freq_hz, bandwidth_hz, channel.name, entries[0], 0)
+        station = LiveStation(channel.carrier_freq_hz, bandwidth_hz, channel.name, entries[0], 0,
+                              modulation=modulation)
         station.tracks = list(channel.tracks)
         station.entries = entries
         station.silence_s = params.silence_s or 0.0
@@ -147,13 +175,18 @@ def load_station_list(csv_path):
                 bandwidth_hz = _parse_frequency_to_hz(row["Bandbreite"])
                 name = row["Programmname"].strip()
                 url = row["URL"].strip()
+                mode_text = (row.get("Modulation") or "").strip().lower().replace("-", "")
+                if mode_text not in ("", "am", "cquam"):
+                    raise ValueError(f"unknown modulation '{mode_text}' (am / C-QUAM)")
+                modulation = MODULATION_CQUAM if mode_text == "cquam" else MODULATION_AM
                 if not url:
                     raise ValueError("empty URL")
             except (KeyError, ValueError) as exc:
                 logger.warning("station list %s, line %d: skipped (%s)",
                                 csv_path, line_number, exc)
                 continue
-            stations.append(LiveStation(frequency_hz, bandwidth_hz, name, url, 0))
+            stations.append(LiveStation(frequency_hz, bandwidth_hz, name, url, 0,
+                                        modulation=modulation))
 
     reassign_ports(stations)
     logger.info("COHI-Stream: station list %s: %d stations loaded", csv_path, len(stations))
@@ -174,7 +207,11 @@ def _save_station_list_m3u(stations, path, params):
                 and abs(bandwidth_khz - params.bw_khz) < 1e-6:
             bandwidth_khz = None
         channels.append(Channel(name=station.name, carrier_freq_hz=station.frequency_hz,
-                                tracks=list(tracks), bandwidth_khz=bandwidth_khz))
+                                tracks=list(tracks), bandwidth_khz=bandwidth_khz,
+                                modulation=(station.modulation
+                                            if station.modulation != MODULATION_AM
+                                            or (params is not None and params.modulation)
+                                            else None)))
     write_combined_playlist(channels, path, params=params)
     logger.info("COHI-Stream: station list with %d stations saved to %s (M3U)", len(stations), path)
 
@@ -187,13 +224,14 @@ def save_station_list(stations, csv_path, params=None):
         return
     with open(csv_path, "w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream, delimiter=";")
-        writer.writerow(["Frequenz", "Bandbreite", "Programmname", "URL"])
+        writer.writerow(["Frequenz", "Bandbreite", "Programmname", "URL", "Modulation"])
         for station in stations:
             writer.writerow([
                 f"{station.frequency_hz / 1000:.1f} kHz",
                 f"{station.bandwidth_hz / 1000:.1f} kHz",
                 station.name,
                 station.url,
+                "C-QUAM" if is_cquam(station) else "AM",
             ])
     logger.info("COHI-Stream: station list with %d stations saved to %s", len(stations), csv_path)
 
@@ -359,19 +397,6 @@ def _health_check_loop(stations, stop_event):
                 already_reported.add(station.udp_port)
 
 
-def _bandwidth_filter(station):
-    """ffmpeg audio filter limiting the audio to the station's bandwidth.
-
-    Two cascaded 2-pole low-pass stages (about 24 dB/octave). The cutoff is
-    kept below the Nyquist frequency of LIVE_AUDIO_RATE.
-    """
-    nyquist = LIVE_AUDIO_RATE / 2.0
-    cutoff = station.bandwidth_hz
-    if not cutoff or cutoff <= 0 or cutoff >= nyquist * 0.98:
-        return None
-    return f"lowpass=f={cutoff:.0f}:poles=2,lowpass=f={cutoff:.0f}:poles=2"
-
-
 def _spawn_one_decoder(station):
     try:
         input_args = _build_input_args(station)
@@ -379,13 +404,24 @@ def _spawn_one_decoder(station):
         logger.error("COHI-Stream: source for '%s' could not be resolved: %s",
                       station.name, exc)
         return
-    bw_filter = _bandwidth_filter(station)
+    if is_cquam(station):
+        # C-QUAM: stereo, 2 x 8 bit PCM, 88.2 kHz
+        rate, channels = LIVE_AUDIO_RATE_CQUAM, 2
+    else:
+        rate, channels = LIVE_AUDIO_RATE, 1
+    # Audio bandwidth of this station: resample first (so the cut-off is always below
+    # Nyquist, whatever the source rate is), then two cascaded 2-pole Butterworth
+    # low-pass filters (= 4 poles, 24 dB/octave).
+    cutoff = int(round(min(max(station.bandwidth_hz, MIN_AUDIO_BANDWIDTH_HZ),
+                           MAX_AUDIO_BANDWIDTH_HZ)))
+    lowpass = f"lowpass=f={cutoff}:poles=2"
+    output_args = ["-af", f"aresample={rate},{lowpass},{lowpass}",
+                   "-f", "u8", "-ar", str(rate), "-ac", str(channels)]
     command = [
         "ffmpeg", "-loglevel", "error", "-nostdin",
         "-err_detect", "ignore_err", "-fflags", "+discardcorrupt",
         *input_args,
-        *(["-af", bw_filter] if bw_filter else []),
-        "-f", "u8", "-ar", str(LIVE_AUDIO_RATE), "-ac", "1",
+        *output_args,
         f"udp://127.0.0.1:{station.udp_port}",
     ]
     try:
@@ -393,10 +429,8 @@ def _spawn_one_decoder(station):
             command, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         _drain_pipe(station.process.stderr, f"ffmpeg-live:{station.name}")
-        logger.info("COHI-Stream: decoder started for '%s' (%.0f Hz, UDP port %d, PID %s, "
-                    "audio bandwidth %.0f Hz, filter: %s)",
-                    station.name, station.frequency_hz, station.udp_port, station.process.pid,
-                    station.bandwidth_hz, bw_filter or "none")
+        logger.info("COHI-Stream: decoder started for '%s' (%.0f Hz, UDP port %d, PID %s)",
+                    station.name, station.frequency_hz, station.udp_port, station.process.pid)
     except OSError as exc:
         logger.error("COHI-Stream: decoder for '%s' could not be started: %s",
                       station.name, exc)
@@ -461,6 +495,5 @@ def stop_station_decoders(stations):
 def build_live_channel_args(stations):
     args = []
     for station in stations:
-        args += ["--live-channel",
-                  f"{station.udp_port}:{int(round(station.frequency_hz))}:{LIVE_AUDIO_RATE}"]
+        args += ["--live-channel", live_channel_spec(station)]
     return args
