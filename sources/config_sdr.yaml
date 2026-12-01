@@ -5,6 +5,7 @@
 # Modified by radiolab81:
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
 #   V1.2.6, 30.11.2026: smisdr_offset for all DAC widths; smisdr_mode_switch, smisdr_iq_dsp, smisdr_duc_commands
+#   V1.2.7, 01.12.2026: #EXTPARAM_BW / Bandbreite is applied as low-pass filter in COHI-Stream
 ####################################################
 
 # Configuration file of COHI-Player-Universal.
@@ -241,7 +242,7 @@ smisdr_duc_commands: []
 #          Optional global header lines (before the first #PLAYLIST). They take
 #          PRIORITY over the values in this file; if one is missing, the value
 #          from this file or the default is used:
-#            #EXTPARAM_BW         bandwidth in kHz (display only in COHI-Stream)
+#            #EXTPARAM_BW         audio bandwidth in kHz (low-pass applied to the stream audio in COHI-Stream)
 #            #EXTPARAM_FILEPREFIX text put in front of every entry that is not
 #                                 already a full URL / absolute path
 #            #EXTPARAM_LOFREQ     LO frequency in kHz  } stemlab_live_lo_freq /

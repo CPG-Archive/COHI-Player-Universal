@@ -1,7 +1,7 @@
 # COHI-Player-Universal
 
 
-**Version 1.2.6** · License: [GPL-3.0](LICENSE)
+**Version 1.2.7** · License: [GPL-3.0](LICENSE)
 
 Original author: Claus Peter Gallenmiller (v1.0.0, [CPG-Archive/COHI-Player-Universal](https://github.com/CPG-Archive/COHI-Player-Universal)).
 Extensions by radiolab81:
@@ -15,6 +15,7 @@ Extensions by radiolab81:
 - **v1.2.4** (23.11.2026, RL81): real-time pacing also in the pure COHI-Player mode (WAV only, no live channels) of `cohi_native_upconverter`; pacing lead raised to 100 ms and reset threshold to 250 ms in all modes (also `smisdr_iq`) for smoother playback with smiSDR / parlioSDR
 - **v1.2.5** (26.11.2026, CPG): installer: optional download of sample files (list in `installer/sample_files.txt`) to check the function right after the installation, optional installation of the AMWaveSynthPropagationSimulator, update check and self-update, German/English user interface (`--lang`)
 - **v1.2.6** (30.11.2026, RL81): parlioSDR operating mode on the control port: the player switches between `mode raw` (finished RF samples, `smisdr`) and `mode duc` (soft DUC of the ESP32, `smisdr_iq`) by itself, before it opens the data connection (`smisdr_mode_switch`, `smisdr_iq_dsp`, `smisdr_duc_commands`, new module `smisdr_modes.py`); `smisdr_offset` (offset binary for unsigned DACs) now acts on all DAC widths of `smisdr` (8, 816, 10, 12 and 14 bit); unit tests in `sources/tests`
+- **v1.2.7** (01.12.2026, RL81): COHI-Stream: the audio bandwidth of a station (`Bandbreite` / `#EXTPARAM_BW`) is now applied to the stream audio as a low-pass filter (ffmpeg, approx. 24 dB/octave) instead of being display only; the decoder log line shows bandwidth and filter
 
   
 COHI-Player turns a Raspberry Pi or PC into a small "broadcast station" for vintage radios. It replays recordings of complete AM broadcast bands and/or current internet radio streams on several freely selectable carrier frequencies at the same time, so that an old receiver can be tuned across the dial just like in its day. 
@@ -481,7 +482,7 @@ Frequenz;Bandbreite;Programmname;URL
 | Column | Meaning |
 |---|---|
 | `Frequenz` | Carrier frequency with unit (`Hz`, `kHz` or `MHz`; decimal point or comma) |
-| `Bandbreite` | Audio bandwidth with unit, e.g. `4.5 kHz` |
+| `Bandbreite` | Audio bandwidth with unit, e.g. `4.5 kHz`; the stream audio is low-pass filtered to this bandwidth (ffmpeg, approx. 24 dB/octave) |
 | `Programmname` | Name shown in the program |
 | `URL` | Address of the stream (direct stream or M3U playlist) |
 
@@ -516,7 +517,7 @@ https://example.com/audio/title2.mp3
 |---|---|
 | `#PLAYLIST:<name>` | Starts a station; the name is shown in the program |
 | `#EXTGRP:<kHz>` | Carrier frequency of the station in kHz |
-| `#EXTPARAM_BW:<kHz>` | Optional, directly after `#PLAYLIST`: audio bandwidth of this station |
+| `#EXTPARAM_BW:<kHz>` | Optional, directly after `#PLAYLIST`: audio bandwidth of this station (low-pass filter on the stream audio) |
 | `#EXTINF:-1,<artist>-<title>` | Title line (the text is only used for display/editing) |
 | file or web address | The audio source; the entries of a station are played one after another as an endless playlist. A single web address is played as a live stream |
 
@@ -524,7 +525,7 @@ https://example.com/audio/title2.mp3
 
 | Parameter | Unit | Meaning in COHI-Stream |
 |---|---|---|
-| `#EXTPARAM_BW` | kHz | Default bandwidth of the stations (display only) |
+| `#EXTPARAM_BW` | kHz | Default audio bandwidth of the stations (low-pass on the stream audio) |
 | `#EXTPARAM_FILEPREFIX` | text | Put in front of every entry that is not already a complete web address or absolute path, e.g. `https://example.com/audio/` or `/home/pi/music/` (plain concatenation – include the trailing `/`). The spelling `#EXTPARAM_FILEPREXIX` is accepted as well |
 | `#EXTPARAM_LOFREQ` | kHz | STEMlab with COHI-Stream: LO frequency, replaces `stemlab_live_lo_freq` |
 | `#EXTPARAM_SAMPLERATE` | kHz | STEMlab with COHI-Stream: sample rate, replaces `stemlab_live_sample_rate` (one of the rates supported by the STEMlab) |

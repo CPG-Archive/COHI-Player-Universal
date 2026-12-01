@@ -2,6 +2,8 @@
 # COHI-Player-Universal
 # V1.2.0, 12.11.2026
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
+# Modified by radiolab81:
+#   V1.2.7, 01.12.2026: station audio bandwidth is applied as low-pass filter (ffmpeg -af lowpass)
 ####################################################
 
 import csv
@@ -357,6 +359,19 @@ def _health_check_loop(stations, stop_event):
                 already_reported.add(station.udp_port)
 
 
+def _bandwidth_filter(station):
+    """ffmpeg audio filter limiting the audio to the station's bandwidth.
+
+    Two cascaded 2-pole low-pass stages (about 24 dB/octave). The cutoff is
+    kept below the Nyquist frequency of LIVE_AUDIO_RATE.
+    """
+    nyquist = LIVE_AUDIO_RATE / 2.0
+    cutoff = station.bandwidth_hz
+    if not cutoff or cutoff <= 0 or cutoff >= nyquist * 0.98:
+        return None
+    return f"lowpass=f={cutoff:.0f}:poles=2,lowpass=f={cutoff:.0f}:poles=2"
+
+
 def _spawn_one_decoder(station):
     try:
         input_args = _build_input_args(station)
@@ -364,10 +379,12 @@ def _spawn_one_decoder(station):
         logger.error("COHI-Stream: source for '%s' could not be resolved: %s",
                       station.name, exc)
         return
+    bw_filter = _bandwidth_filter(station)
     command = [
         "ffmpeg", "-loglevel", "error", "-nostdin",
         "-err_detect", "ignore_err", "-fflags", "+discardcorrupt",
         *input_args,
+        *(["-af", bw_filter] if bw_filter else []),
         "-f", "u8", "-ar", str(LIVE_AUDIO_RATE), "-ac", "1",
         f"udp://127.0.0.1:{station.udp_port}",
     ]
@@ -376,8 +393,10 @@ def _spawn_one_decoder(station):
             command, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         _drain_pipe(station.process.stderr, f"ffmpeg-live:{station.name}")
-        logger.info("COHI-Stream: decoder started for '%s' (%.0f Hz, UDP port %d, PID %s)",
-                    station.name, station.frequency_hz, station.udp_port, station.process.pid)
+        logger.info("COHI-Stream: decoder started for '%s' (%.0f Hz, UDP port %d, PID %s, "
+                    "audio bandwidth %.0f Hz, filter: %s)",
+                    station.name, station.frequency_hz, station.udp_port, station.process.pid,
+                    station.bandwidth_hz, bw_filter or "none")
     except OSError as exc:
         logger.error("COHI-Stream: decoder for '%s' could not be started: %s",
                       station.name, exc)
