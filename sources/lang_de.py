@@ -5,6 +5,7 @@
 # Modified by radiolab81:
 #   V1.1.0, 10.11.2026: smiSDR / parlioSDR output with 8 to 14 bit DAC formats
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
+#   V1.2.6, 30.11.2026: texts of the parlioSDR operating mode (mode raw / mode duc)
 ####################################################
 
 TEXTS = {
@@ -386,6 +387,14 @@ TEXTS = {
         'beende smisdr_iq-Ausgabe ...',
     'smisdr_iq output stopped':
         'smisdr_iq-Ausgabe beendet',
+    'the control port {address}:{port} is not reachable':
+        'der Steuerport {address}:{port} ist nicht erreichbar',
+    "the device did not switch to mode {mode} (answer: '{answer}')":
+        "das Gerät hat nicht auf den Modus {mode} umgeschaltet (Antwort: '{answer}')",
+    "smisdr_iq_dsp is 'soft', but the device does not know the command 'mode' (no software DUC) - use smisdr_iq_dsp: fpga or auto":
+        "smisdr_iq_dsp steht auf 'soft', aber das Gerät kennt den Befehl 'mode' nicht (kein Soft-DUC) - bitte smisdr_iq_dsp: fpga oder auto verwenden",
+    'smisdr_iq output started (NCO {freq} Hz, I/Q {rate} kSps, soft DUC of the ESP32)':
+        'smisdr_iq-Ausgabe gestartet (NCO {freq} Hz, I/Q {rate} kS/s, Soft-DUC des ESP32)',
     'sending to the smiSDR/parlioSDR failed: {error}':
         'Senden an die smiSDR/parlioSDR fehlgeschlagen: {error}',
     'stemlab_live_sample_rate in {file} ({value}) is not supported by the DUC gateware of hwconfig: smisdr_iq (supported: {rates})':

@@ -4,6 +4,7 @@
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
 # Modified by radiolab81:
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
+#   V1.2.6, 30.11.2026: settings smisdr_mode_switch, smisdr_iq_dsp, smisdr_duc_commands (parlioSDR operating mode)
 ####################################################
 
 import logging
@@ -76,6 +77,9 @@ class PlayerConfig:
         self.smisdr_format = 8
         self.smisdr_offset = False
         self.smisdr_iq_ref_clock = 50_000_000.0
+        self.smisdr_mode_switch = True
+        self.smisdr_iq_dsp = "auto"
+        self.smisdr_duc_commands = ()
         self.media_paths = []
         self.tracks = []
         self._raw_config = {}
@@ -265,6 +269,18 @@ class PlayerConfig:
         except (TypeError, ValueError) as exc:
             raise ConfigError(tr("invalid value for {key} in {file}: {error}").format(
                 key="smisdr_control_port", file=self.CONFIG_FILE, error=exc)) from exc
+
+        # parlioSDR operating mode on the control port (smisdr_modes.py)
+        from smisdr_modes import parse_duc_commands, parse_iq_dsp, parse_mode_switch
+        for key, parser, attribute in (("smisdr_mode_switch", parse_mode_switch, "smisdr_mode_switch"),
+                                       ("smisdr_iq_dsp", parse_iq_dsp, "smisdr_iq_dsp"),
+                                       ("smisdr_duc_commands", parse_duc_commands, "smisdr_duc_commands")):
+            try:
+                default = {"smisdr_mode_switch": True, "smisdr_iq_dsp": "auto"}.get(key)
+                setattr(self, attribute, parser(raw.get(key, default)))
+            except (TypeError, ValueError) as exc:
+                raise ConfigError(tr("invalid value for {key} in {file}: {error}").format(
+                    key=key, file=self.CONFIG_FILE, error=exc)) from exc
 
         if self.hwconfig == "smisdr_iq":
             # rate and sample format are not used: the DUC gets the I/Q baseband with the

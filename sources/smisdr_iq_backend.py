@@ -1,6 +1,7 @@
 ####################################################
 # COHI-Player-Universal
 # Output backend smiSDR / parlioSDR with FPGA DUC (hwconfig: smisdr_iq)
+# V1.2.6, 30.11.2026, RL81: parlioSDR operating mode (soft DUC of the ESP32 or FPGA), see smisdr_modes.py
 ####################################################
 
 # Baseband I/Q output with in-band signalling for the DUC gateware of
@@ -49,6 +50,7 @@ import numpy as np
 from device_backend import DeviceBackend
 from i18n import tr
 from iq_live_mixin import IqLiveMixin
+import smisdr_modes
 
 logger = logging.getLogger(__name__)
 
@@ -301,7 +303,11 @@ class SmisdrIqBackend(IqLiveMixin, DeviceBackend):
                  control_port=DEFAULT_CONTROL_PORT, ref_clock_hz=DEFAULT_REF_CLOCK_HZ,
                  live_enabled=False, program_variant="COHI-Player", live_stations_file=None,
                  live_upconverter_tool_path=None, live_control_port=0, live_sferics_port=0,
-                 parent=None):
+                 mode_switch=True, iq_dsp=smisdr_modes.IQ_DSP_AUTO, duc_commands=(), parent=None):
+        # parlioSDR operating mode (see smisdr_modes.py): with mode_switch the device is put into
+        # "mode duc" (soft DUC of the ESP32, iq_dsp auto / soft) or kept in "mode raw" for an FPGA
+        # behind the ESP32 (iq_dsp fpga) before the data connection is opened; duc_commands are
+        # extra "duc ..." settings sent after the switch to the soft DUC
         super().__init__(parent)
         self._init_live(live_enabled, program_variant, live_stations_file,
                         live_upconverter_tool_path, live_control_port, live_sferics_port)
@@ -310,6 +316,11 @@ class SmisdrIqBackend(IqLiveMixin, DeviceBackend):
         self.address = address or DEFAULT_ADDRESS
         self.data_port = int(data_port)
         self.control_port = control_port        # None = no control port (fixed hardware)
+        self.mode_switch = bool(mode_switch)
+        self.iq_dsp = iq_dsp
+        self.duc_commands = tuple(duc_commands)
+        self._device_has_modes = None           # None: not asked yet
+        self._soft_duc = False
         self.ref_clock_hz = float(ref_clock_hz)
         self.data_sock = None
         self._current_params = None
@@ -419,16 +430,28 @@ class SmisdrIqBackend(IqLiveMixin, DeviceBackend):
             self.errorOccurred.emit(str(exc))
             return False
 
+        soft_duc = False
         if self.control_port is not None:
-            bus_rate_command = format_bus_rate_command(2.0 * sample_rate)
-            if not (self._send_control_command("width 16\n")
-                    and self._send_control_command(bus_rate_command)):
-                self.errorOccurred.emit(tr(
-                    "smiSDR/parlioSDR control port {address}:{port} did not accept the "
-                    "width/rate command"
-                ).format(address=self.address, port=self.control_port))
-                return False
+            if self.mode_switch:
+                try:        # before the data connection: a mode switch ends a running one
+                    soft_duc, self._device_has_modes = smisdr_modes.prepare_iq(
+                        self.address, self.control_port, self.iq_dsp, self.duc_commands,
+                        self._device_has_modes)
+                except smisdr_modes.ModeError as exc:
+                    logger.error("smisdr_iq: %s", exc)
+                    self.errorOccurred.emit(str(exc))
+                    return False
+            if not soft_duc:        # the soft DUC ignores width and takes the rate from the in-band 'R'
+                bus_rate_command = format_bus_rate_command(2.0 * sample_rate)
+                if not (self._send_control_command("width 16\n")
+                        and self._send_control_command(bus_rate_command)):
+                    self.errorOccurred.emit(tr(
+                        "smiSDR/parlioSDR control port {address}:{port} did not accept the "
+                        "width/rate command"
+                    ).format(address=self.address, port=self.control_port))
+                    return False
             time.sleep(SETTLE_AFTER_CONTROL_S)
+        self._soft_duc = soft_duc
 
         try:
             sock = socket.create_connection((self.address, self.data_port),
@@ -454,6 +477,8 @@ class SmisdrIqBackend(IqLiveMixin, DeviceBackend):
                     "(FTW 0x%08X)", center_freq, calculate_ftw(center_freq, self.ref_clock_hz),
                     sample_rate, calculate_ftw(sample_rate, self.ref_clock_hz))
         self.infoMessage.emit(tr(
+            "smisdr_iq output started (NCO {freq} Hz, I/Q {rate} kSps, soft DUC of the ESP32)"
+            if soft_duc else
             "smisdr_iq output started (NCO {freq} Hz, I/Q {rate} kSps, DUC in the FPGA)"
         ).format(freq=int(center_freq), rate="{:g}".format(sample_rate / 1000.0)))
 

@@ -5,6 +5,7 @@
 # Modified by radiolab81:
 #   V1.1.0, 10.11.2026: smiSDR / parlioSDR output with 8 to 14 bit DAC formats
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
+#   V1.2.6, 30.11.2026: smisdr_offset (offset binary) for all DAC widths; parlioSDR operating mode (mode raw), see smisdr_modes.py
 ####################################################
 
 # Output backend for smiSDR / parlioSDR (radiolab81), the same network
@@ -19,6 +20,10 @@
 #       8 bit native   : int8   (optionally +128 = unsigned, "DC offset")
 #       8 bit in 16 bit: int16 little endian, values in the 8 bit range
 #       10/12/14 bit   : int16 little endian, full scale +-(2^(bits-1)-1), "width 16"
+#       smisdr_offset (offset binary, for DACs with unsigned input, e.g. R2R ladders)
+#       works for ALL of these formats: + 2^(bits-1), i.e. +128 / +128 / +512 /
+#       +2048 / +8192, the DAC middle (silence) is then 2^(bits-1); the wide
+#       formats are unsigned 16 bit words in that case
 #
 # The digital upconversion itself is NOT done here: the DSP core of this
 # project (cohi_native_upconverter, the same tool as for FL2K) is started
@@ -40,6 +45,7 @@ import live_streams
 from fl2k_backend import _PipeSink
 from fl2k_cpp_backend import DEFAULT_LIVE_GAIN_SHIFT, Fl2kCppBackend
 from i18n import tr
+import smisdr_modes
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +125,54 @@ def format_width_command(sample_format):
     return "width {}\n".format(8 if sample_format == SMISDR_FORMAT_8 else 16)
 
 
+def smisdr_dac_bits(sample_format):
+    """DAC bits of the sample values: 8 (also 8 bit in a 16 bit word), 10, 12 or 14."""
+    return 8 if sample_format in (SMISDR_FORMAT_8, SMISDR_FORMAT_8_IN_16) else int(sample_format)
+
+
+def smisdr_offset_center(sample_format):
+    """Value added in offset binary (unsigned DAC): half of the range, 2^(bits-1) - 128 at
+    8 bit, 512 at 10, 2048 at 12, 8192 at 14 bit. The signed values run from
+    -(2^(bits-1)-1) to +(2^(bits-1)-1), so the result runs from 1 to 2^bits - 1."""
+    return 1 << (smisdr_dac_bits(sample_format) - 1)
+
+
+def rf_input_sample_bytes(sample_format):
+    """Bytes per sample in the output of cohi_native_upconverter: int8 for 8 bit and
+    8 in 16 bit, int16 for the wide formats."""
+    return 2 if sample_format in SMISDR_FORMATS_WIDE else 1
+
+
+def rf_needs_conversion(sample_format, offset_binary):
+    """False: the output of the upconverter goes to the DAC as it is."""
+    return bool(offset_binary) or sample_format == SMISDR_FORMAT_8_IN_16
+
+
+def convert_rf_block(raw, sample_format, offset_binary):
+    """Output of the upconverter -> wire format of the DAC (whole samples only, i.e. a
+    multiple of rf_input_sample_bytes bytes).
+
+      8 bit         int8;                         offset binary: unsigned 8 bit (+128)
+      8 in 16 bit   int8 -> int16 little endian;  offset binary: +128, values 0..255
+      10/12/14 bit  int16 little endian;          offset binary: + 2^(bits-1), unsigned 16 bit word
+    """
+    if sample_format == SMISDR_FORMAT_8:
+        if offset_binary:
+            return np.bitwise_xor(np.frombuffer(raw, dtype=np.uint8), 0x80).tobytes()
+        return bytes(raw)
+    if sample_format == SMISDR_FORMAT_8_IN_16:
+        values = np.frombuffer(raw, dtype=np.int8).astype(np.int16)
+        if offset_binary:
+            values = values + np.int16(smisdr_offset_center(sample_format))
+        return values.astype("<i2").tobytes()
+    if offset_binary:
+        if len(raw) % 2:
+            raise ValueError("odd number of bytes in a block of 16 bit samples")
+        values = np.frombuffer(raw, dtype="<i2").astype(np.int32) + smisdr_offset_center(sample_format)
+        return values.astype("<u2").tobytes()
+    return bytes(raw)
+
+
 class SmisdrBackend(Fl2kCppBackend):
     """smiSDR / parlioSDR via TCP. Derives from Fl2kCppBackend to reuse the
     complete COHI-Stream handling (decoders, upconverter arguments, stderr
@@ -132,7 +186,9 @@ class SmisdrBackend(Fl2kCppBackend):
                  sample_format=SMISDR_FORMAT_8, offset_binary=False,
                  upconverter_tool_path=None, live_enabled=False,
                  live_stations_file=None, live_control_port=0, live_sferics_port=0,
-                 live_gain_shift=DEFAULT_LIVE_GAIN_SHIFT, parent=None):
+                 live_gain_shift=DEFAULT_LIVE_GAIN_SHIFT, mode_switch=True, parent=None):
+        # mode_switch: parlioSDR is put into "mode raw" before the data connection if it is in the
+        # soft DUC mode (see smisdr_modes.py); devices without operating modes are not touched
         # live_gain_shift (Pegel des COHI-Stream-Anteils, siehe
         # fl2k_live_gain_shift in config_sdr.yaml) wird an Fl2kCppBackend
         # durchgereicht - dieselbe Mischstufe wie bei FL2K
@@ -146,7 +202,9 @@ class SmisdrBackend(Fl2kCppBackend):
         self.control_port = control_port  # None = no control port (fixed hardware)
         self.rate_setting = rate_setting
         self.sample_format = sample_format
-        self.offset_binary = bool(offset_binary) and sample_format == SMISDR_FORMAT_8
+        self.offset_binary = bool(offset_binary)       # valid for every sample format
+        self.mode_switch = bool(mode_switch)
+        self._device_has_modes = None                  # None: not asked yet
         if sample_format in SMISDR_FORMATS_WIDE:
             self.upconverter_extra_args = ("--output-bits", str(sample_format))
         self._net_sock = None
@@ -269,6 +327,14 @@ class SmisdrBackend(Fl2kCppBackend):
         logger.info("smisdr: output sample rate: %s Hz", target_rate)
 
         if self.control_port is not None:
+            if self.mode_switch:
+                try:        # before the data connection: a mode switch ends a running one
+                    self._device_has_modes = smisdr_modes.prepare_raw(
+                        self.address, self.control_port, self._device_has_modes)
+                except smisdr_modes.ModeError as exc:
+                    logger.error("smisdr: %s", exc)
+                    self.errorOccurred.emit(str(exc))
+                    return False
             if not (self._send_control_command(format_width_command(self.sample_format))
                     and self._send_control_command(format_rate_command(target_rate))):
                 self.errorOccurred.emit(tr(
@@ -325,33 +391,37 @@ class SmisdrBackend(Fl2kCppBackend):
         return True
 
     def _format_label(self):
+        unsigned = " unsigned" if self.offset_binary else ""
         if self.sample_format == SMISDR_FORMAT_8_IN_16:
-            return "8 bit in 16 bit"
+            return "8 bit in 16 bit" + unsigned
         if self.sample_format in SMISDR_FORMATS_WIDE:
-            return "{} bit in 16 bit".format(self.sample_format)
+            return "{} bit in 16 bit{}".format(self.sample_format, unsigned)
         return "8 bit unsigned" if self.offset_binary else "8 bit"
 
     def _convert_block(self, raw):
-        """int8 output of the upconverter -> wire format of the DAC (only used for
-        8 bit in 16 bit and the unsigned 8 bit format; the 10/12/14 bit formats are
-        already delivered as int16 by the upconverter)."""
-        if self.sample_format == SMISDR_FORMAT_8_IN_16:
-            return np.frombuffer(raw, dtype=np.int8).astype("<i2").tobytes()
-        if self.offset_binary:
-            return np.bitwise_xor(np.frombuffer(raw, dtype=np.uint8), 0x80).tobytes()
-        return raw
+        """Output of the upconverter -> wire format of the DAC: needed for 8 bit in 16 bit
+        and for every format with offset binary (see convert_rf_block)."""
+        return convert_rf_block(raw, self.sample_format, self.offset_binary)
 
     def _pump_loop(self, process, sock, stop_event):
         """upconverter stdout -> TCP data connection."""
-        passthrough = (self.sample_format in SMISDR_FORMATS_WIDE
-                       or (self.sample_format == SMISDR_FORMAT_8 and not self.offset_binary))
+        passthrough = not rf_needs_conversion(self.sample_format, self.offset_binary)
+        sample_bytes = rf_input_sample_bytes(self.sample_format)
+        carry = b""          # a 16 bit sample can be split between two reads of the pipe
         stdout_fd = process.stdout.fileno()
         try:
             while not stop_event.is_set():
                 raw = os.read(stdout_fd, PUMP_READ_BYTES)
                 if not raw:
                     break
-                sock.sendall(raw if passthrough else self._convert_block(raw))
+                if passthrough:
+                    sock.sendall(raw)
+                    continue
+                data = carry + raw
+                usable = len(data) // sample_bytes * sample_bytes
+                carry = data[usable:]
+                if usable:
+                    sock.sendall(self._convert_block(data[:usable]))
         except (OSError, ValueError) as exc:
             if not stop_event.is_set():
                 logger.error("smisdr: sending to %s:%d failed: %s",

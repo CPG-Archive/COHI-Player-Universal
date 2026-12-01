@@ -4,6 +4,7 @@
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
 # Modified by radiolab81:
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
+#   V1.2.6, 30.11.2026: parlioSDR operating mode settings passed on to the smisdr backends
 ####################################################
 
 import logging
@@ -62,6 +63,7 @@ def create_backend(config):
                                  rate_setting=config.smisdr_sample_rate,
                                  sample_format=config.smisdr_format,
                                  offset_binary=config.smisdr_offset,
+                                 mode_switch=config.smisdr_mode_switch,
                                  upconverter_tool_path=config.fl2k_cpp_upconverter_path,
                                  live_enabled=config.live_enabled,
                                  live_stations_file=config.live_stations_file,
@@ -74,6 +76,9 @@ def create_backend(config):
                                    data_port=config.smisdr_data_port,
                                    control_port=config.smisdr_control_port,
                                    ref_clock_hz=config.smisdr_iq_ref_clock,
+                                   mode_switch=config.smisdr_mode_switch,
+                                   iq_dsp=config.smisdr_iq_dsp,
+                                   duc_commands=config.smisdr_duc_commands,
                                    live_enabled=config.live_enabled,
                                    program_variant=config.program_variant,
                                    live_stations_file=config.live_stations_file,
