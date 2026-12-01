@@ -2,6 +2,8 @@
 # COHI-Player-Universal
 # V1.0.0, 24.10.2026
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
+# Modified by radiolab81:
+#   V1.2.8, 01.12.2026: Table Views/Playlists expanded for Mode (AM/C-QUAM) 
 ####################################################
 
 import sys
@@ -664,11 +666,18 @@ class Ui_MainWindow(object):
         font.setBold(False)
         font.setWeight(75)
         self.table_streams.setFont(font)
-        self.table_streams.setColumnCount(4)
-        self.table_streams.setColumnWidth(0, 65)
-        self.table_streams.setColumnWidth(1, 75)
-        self.table_streams.setColumnWidth(2, 75)
-        self.table_streams.setColumnWidth(3, 235)
+        self.table_streams.setColumnCount(5)
+        self.table_streams.setColumnWidth(0, 50)
+        self.table_streams.setColumnWidth(1, 60)
+        self.table_streams.setColumnWidth(2, 45)
+        self.table_streams.setColumnWidth(3, 200)
+        self.table_streams.setColumnWidth(4, 68)
+        # Station column takes the remaining width, so the table always reaches the right edge
+        _hdr = self.table_streams.horizontalHeader()
+        for _col in (0, 1, 2, 4):
+            _hdr.setSectionResizeMode(_col, QtWidgets.QHeaderView.Fixed)
+        _hdr.setSectionResizeMode(3, QtWidgets.QHeaderView.Stretch)
+        self.table_streams.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.table_streams.verticalHeader().setVisible(False)
         self.table_streams.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table_streams.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
@@ -842,11 +851,18 @@ class Ui_MainWindow(object):
         font.setBold(False)
         font.setWeight(75)
         self.table_streams.setFont(font)
-        self.table_streams.setColumnCount(4)
+        self.table_streams.setColumnCount(5)
         self.table_streams.setColumnWidth(0, 50)
-        self.table_streams.setColumnWidth(1, 90)
-        self.table_streams.setColumnWidth(2, 90)
-        self.table_streams.setColumnWidth(3, 300)
+        self.table_streams.setColumnWidth(1, 80)
+        self.table_streams.setColumnWidth(2, 55)
+        self.table_streams.setColumnWidth(3, 265)
+        self.table_streams.setColumnWidth(4, 80)
+        # Station column takes the remaining width, so the table always reaches the right edge
+        _hdr = self.table_streams.horizontalHeader()
+        for _col in (0, 1, 2, 4):
+            _hdr.setSectionResizeMode(_col, QtWidgets.QHeaderView.Fixed)
+        _hdr.setSectionResizeMode(3, QtWidgets.QHeaderView.Stretch)
+        self.table_streams.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.table_streams.verticalHeader().setVisible(False)
         self.table_streams.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table_streams.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
@@ -1240,11 +1256,18 @@ class Ui_MainWindow(object):
         font.setBold(False)
         font.setWeight(75)
         self.table_streams.setFont(font)
-        self.table_streams.setColumnCount(4)
-        self.table_streams.setColumnWidth(0, 65)
-        self.table_streams.setColumnWidth(1, 75)
-        self.table_streams.setColumnWidth(2, 75)
-        self.table_streams.setColumnWidth(3, 235)
+        self.table_streams.setColumnCount(5)
+        self.table_streams.setColumnWidth(0, 50)
+        self.table_streams.setColumnWidth(1, 60)
+        self.table_streams.setColumnWidth(2, 45)
+        self.table_streams.setColumnWidth(3, 200)
+        self.table_streams.setColumnWidth(4, 68)
+        # Station column takes the remaining width, so the table always reaches the right edge
+        _hdr = self.table_streams.horizontalHeader()
+        for _col in (0, 1, 2, 4):
+            _hdr.setSectionResizeMode(_col, QtWidgets.QHeaderView.Fixed)
+        _hdr.setSectionResizeMode(3, QtWidgets.QHeaderView.Stretch)
+        self.table_streams.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.table_streams.verticalHeader().setVisible(False)
         self.table_streams.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table_streams.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
@@ -1620,11 +1643,18 @@ class Ui_MainWindow(object):
         font.setBold(False)
         font.setWeight(75)
         self.table_streams.setFont(font)
-        self.table_streams.setColumnCount(4)
+        self.table_streams.setColumnCount(5)
         self.table_streams.setColumnWidth(0, 50)
-        self.table_streams.setColumnWidth(1, 90)
-        self.table_streams.setColumnWidth(2, 90)
-        self.table_streams.setColumnWidth(3, 300)
+        self.table_streams.setColumnWidth(1, 80)
+        self.table_streams.setColumnWidth(2, 55)
+        self.table_streams.setColumnWidth(3, 265)
+        self.table_streams.setColumnWidth(4, 80)
+        # Station column takes the remaining width, so the table always reaches the right edge
+        _hdr = self.table_streams.horizontalHeader()
+        for _col in (0, 1, 2, 4):
+            _hdr.setSectionResizeMode(_col, QtWidgets.QHeaderView.Fixed)
+        _hdr.setSectionResizeMode(3, QtWidgets.QHeaderView.Stretch)
+        self.table_streams.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.table_streams.verticalHeader().setVisible(False)
         self.table_streams.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table_streams.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
@@ -1736,7 +1766,8 @@ class Ui_MainWindow(object):
                 [_translate("MainWindow", "Status"),
                  _translate("MainWindow", "Freq."),
                  _translate("MainWindow", "BW"),
-                 _translate("MainWindow", "Station")])
+                 _translate("MainWindow", "Station"),
+                 _translate("MainWindow", "Mode")])
 
 
 class Color(QWidget):

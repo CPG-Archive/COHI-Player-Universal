@@ -1,7 +1,7 @@
 # COHI-Player-Universal
 
 
-**Version 1.2.7** · License: [GPL-3.0](LICENSE)
+**Version 1.2.6** · License: [GPL-3.0](LICENSE)
 
 Original author: Claus Peter Gallenmiller (v1.0.0, [CPG-Archive/COHI-Player-Universal](https://github.com/CPG-Archive/COHI-Player-Universal)).
 Extensions by radiolab81:
@@ -16,7 +16,7 @@ Extensions by radiolab81:
 - **v1.2.5** (26.11.2026, CPG): installer: optional download of sample files (list in `installer/sample_files.txt`) to check the function right after the installation, optional installation of the AMWaveSynthPropagationSimulator, update check and self-update, German/English user interface (`--lang`)
 - **v1.2.6** (30.11.2026, RL81): parlioSDR operating mode on the control port: the player switches between `mode raw` (finished RF samples, `smisdr`) and `mode duc` (soft DUC of the ESP32, `smisdr_iq`) by itself, before it opens the data connection (`smisdr_mode_switch`, `smisdr_iq_dsp`, `smisdr_duc_commands`, new module `smisdr_modes.py`); `smisdr_offset` (offset binary for unsigned DACs) now acts on all DAC widths of `smisdr` (8, 816, 10, 12 and 14 bit); unit tests in `sources/tests`
 - **v1.2.7** (01.12.2026, RL81): COHI-Stream: the audio bandwidth of a station (`Bandbreite` / `#EXTPARAM_BW`) is now applied to the stream audio as a low-pass filter (ffmpeg, approx. 24 dB/octave) instead of being display only; the decoder log line shows bandwidth and filter
-
+- **v1.2.8** (01.12.2026, RL81): COHI-Stream: In addition to standard AM stations, support for AM stereo using Motorola C-QUAM has been added
   
 COHI-Player turns a Raspberry Pi or PC into a small "broadcast station" for vintage radios. It replays recordings of complete AM broadcast bands and/or current internet radio streams on several freely selectable carrier frequencies at the same time, so that an old receiver can be tuned across the dial just like in its day. 
 
@@ -121,6 +121,20 @@ What you get:
 2. Start the AMWaveSynthPropagationSimulator and let it send to the IP address of the COHI-Player computer, UDP port 8888 (and 8889 for lightning).
 3. Load the transmitter locations. The example file [`sources/Web-Streams-Locations.csv`](sources/Web-Streams-Locations.csv) fits the example station list `Web-Streams.csv`: it assigns each station a transmitter location, a frequency in kHz and a transmitter power in kW (columns: location, country, frequency, power, programme name). Frequencies must match the station list. The locations are fictitious test transmitter sites for the simulation, not the real locations of these internet streams.
 4. Set the receiver location on the map. That's it - move the time slider or let it run in real time.
+
+### 2.6 C-QUAM (AM stereo) stations
+
+In COHI-Stream and COHI-Player+Stream individual live stations can be sent as **C-QUAM** (Motorola AM stereo, ITU / 47 CFR 73.128 system) instead of plain mono AM. C-QUAM and AM stations can be mixed freely in one station list; a normal AM radio receives a C-QUAM station as mono (envelope = L+R), a C-QUAM stereo radio locks to the 25 Hz pilot and plays stereo.
+
+Select the modulation per station in the station editor ("Modulation: C-QUAM"), in the M3U list with `#EXTPARAM_MODE: CQUAM` (inside a station block, or in the header as default for all stations), or in the CSV list with the optional fifth column `Modulation` (`AM` / `C-QUAM`).
+
+Signal chain per C-QUAM station:
+
+- ffmpeg decodes the stream to **stereo, 2 x 8 bit PCM, 88.2 kHz**, band-limited to **10 kHz** (4-pole low-pass). The UDP port carries interleaved u8 L,R.
+- The upconverter builds the complex envelope `A = 1 + m(L+R)`, `B = m(L-R) + 0.05 sin(2 pi 25 t)`, `z = A (A + jB) / sqrt(A^2 + B^2)`, i.e. envelope `1+L+R` and carrier phase `arctan(B/A)` (+-0.05 rad pilot = 5 %, 25 Hz). L and R are interpolated (4-point Catmull-Rom) to the output rate *before* the non-linear step.
+- Works with all live outputs: `stemlab`, `smisdr_iq` (complex I/Q) as well as `fl2k` (`cpp`) and `smisdr` (real RF). With 8 bit DACs (FL2K) the stereo separation is limited by the quantisation; 12/14 bit (smiSDR / parlioSDR) or the STEMlab are better for many stereo stations.
+
+Notes: a C-QUAM station occupies about +-10 kHz around its carrier (if no bandwidth is given, 10 kHz is used for C-QUAM stations). It needs **noticeably more CPU** than an plain AM station, so its more a desktop feature. The ffmpeg decoder and the upconverter must both be from this version. NRSC-1 pre-emphasis is not applied (the original Motorola system does not require it).
 
 ---
 

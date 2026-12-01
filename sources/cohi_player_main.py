@@ -2,6 +2,8 @@
 # COHI-Player-Universal
 # V1.2.0, 12.11.2026
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
+# Modified by radiolab81:
+#   V1.2.8, 01.12.2026: Added a column to the table showing which transmission mode (AM / CQUAM) a station is using
 ####################################################
 
 import logging
@@ -362,6 +364,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.table_streams.setItem(row, 1, freq_item)
             self.table_streams.setItem(row, 2, bw_item)
             self.table_streams.setItem(row, 3, QTableWidgetItem(station.name))
+            mode_item = QTableWidgetItem("C-QUAM" if live_streams.is_cquam(station) else "AM")
+            mode_item.setTextAlignment(Qt.AlignCenter)
+            self.table_streams.setItem(row, 4, mode_item)
 
     def _update_playing_live_streams_label(self):
         if not hasattr(self, "playing_live_streams"):

@@ -508,7 +508,7 @@ class StemlabBackend(DeviceBackend):
                    "--iq-sample-rate", str(int(iq_sample_rate))]
         for station in stations:
             command += ["--live-channel",
-                        f"{station.udp_port}:{int(station.frequency_hz)}:{live_streams.LIVE_AUDIO_RATE}"]
+                        live_streams.live_channel_spec(station)]
         if self.live_control_port > 0:
             command += ["--live-control-port", str(self.live_control_port)]
         if self.live_sferics_port > 0:
