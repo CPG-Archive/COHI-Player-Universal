@@ -1,7 +1,7 @@
 # COHI-Player-Universal
 
 
-**Version 1.2.7** · License: [GPL-3.0](LICENSE)
+**Version 1.2.9** · License: [GPL-3.0](LICENSE)
 
 Original author: Claus Peter Gallenmiller (v1.0.0, [CPG-Archive/COHI-Player-Universal](https://github.com/CPG-Archive/COHI-Player-Universal)).
 Extensions by radiolab81:
@@ -16,17 +16,19 @@ Extensions by radiolab81:
 - **v1.2.5** (26.11.2026, CPG): installer: optional download of sample files (list in `installer/sample_files.txt`) to check the function right after the installation, optional installation of the AMWaveSynthPropagationSimulator, update check and self-update, German/English user interface (`--lang`)
 - **v1.2.6** (30.11.2026, RL81): parlioSDR operating mode on the control port: the player switches between `mode raw` (finished RF samples, `smisdr`) and `mode duc` (soft DUC of the ESP32, `smisdr_iq`) by itself, before it opens the data connection (`smisdr_mode_switch`, `smisdr_iq_dsp`, `smisdr_duc_commands`, new module `smisdr_modes.py`); `smisdr_offset` (offset binary for unsigned DACs) now acts on all DAC widths of `smisdr` (8, 816, 10, 12 and 14 bit); unit tests in `sources/tests`
 - **v1.2.7** (01.12.2026, RL81): COHI-Stream: the audio bandwidth of a station (`Bandbreite` / `#EXTPARAM_BW`) is now applied to the stream audio as a low-pass filter (ffmpeg, approx. 24 dB/octave) instead of being display only; the decoder log line shows bandwidth and filter
+- **v1.2.8** (04.12.2026, RL81): broadband noise floor for the live stations on its own UDP port (`live_noise_port`, default `8890`, AMWaveSynth protocol, see 5.6); sferics: the amplitude of a lightning is limited in `cohi_native_upconverter` (protection against integer overflow)
+- **v1.2.9** (05.12.2026, RL81): noise floor: switchable ITU-R P.372 spectral tilt as optional 3rd field of the noise datagram (`SNR_DB[:BW_KHZ[:TILT]]`, see 5.6), model taken over from AMWaveSynth; without the 3rd field the noise stays white as before
 
   
 COHI-Player turns a Raspberry Pi or PC into a small "broadcast station" for vintage radios. It replays recordings of complete AM broadcast bands and/or current internet radio streams on several freely selectable carrier frequencies at the same time, so that an old receiver can be tuned across the dial just like in its day. 
 
-COHI-Player is part of the COHIRADIA project. Detailed information for installation, hardware setup and an archive with many recordings from 2006 on can be found on [COHIRADIA](https://www.cohiradia.org/).
+COHI-Player is part of the COHIRADIA project. Detailed information for installation, hardware setup can be found on COHIRADIA Website.
 
 The radio frequency signal is generated either by an **STEMlab / Red Pitaya** board, by an inexpensive **FL2K USB-to-VGA dongle** (osmo-fl2k) or by a **smiSDR / parlioSDR** (radiolab81) that is fed with RF samples via the network.
 
 The COHI-Player-Universal does not need any manual interaction for loading or starting the playback of a spectrum file. It starts automatically to play all spectrum wav files stored on an USB stick or any internal directory. Thus, it is an ideal source to simulate antenna signals for historic radio receivers in large collections or museums.
 
-> **Important – please read before use:** The output of this software is a real RF signal in the medium wave band. Transmitting on these frequencies without a licence is illegal in most countries and can disturb other services. Connect the output to the receiver **by cable** and insulating transformer (please carefully read these [instructions](https://www.cohiradia.org/de/docs/getting_started/koppelgeraet/)) to the antenna input or use a coupling loop with negligible radiation. You are responsible for operating the setup in compliance with your local regulations.
+> **Important – please read before use:** The output of this software is a real RF signal in the medium wave band. Transmitting on these frequencies without a licence is illegal in most countries and can disturb other services. Connect the output to the receiver **by cable** and insulating transformer to the antenna input or use a coupling loop with negligible radiation. You are responsible for operating the setup in compliance with your local regulations.
 
 ---
 
@@ -167,7 +169,7 @@ The number of possible carriers in the above table are only estimations, the rea
 
 ## 4. Installation
 
-There are preconfigured plug&play-ready images available for Raspberry Pi 4 and Raspberry Pi 5 at the [COHIRADIA webpage](https://www.cohiradia.org/de/docs/getting_started/installation/). These images can be simply copied to a SD card to get a fully working COHIRADIA system.
+There are preconfigured plug&play-ready images available for Raspberry Pi 4 and Raspberry Pi 5 at the COHIRADIA website. These images can be simply copied to a SD card to get a fully working COHIRADIA system.
 
 ### Installation with the installer (recommended)
 
@@ -451,6 +453,7 @@ In COHI-Player+Stream the LO frequency and sample rate are taken from the WAV re
 | `live_stations_file` | Station list for COHI-Stream: a `.csv` or `.m3u` file, see 5.4 |
 | `live_control_port` | UDP port (default `8888`, `0` = off) for remote control of the field strength of each live station, see 5.6 |
 | `live_sferics_port` | UDP port (default `8889`, `0` = off) for the sferics / lightning simulation, see 5.6 |
+| `live_noise_port` | UDP port (default `8890`, `0` = off) for the broadband noise floor of the live stations, see 5.6 |
 | `debug_spectrum_window`, `debug_timedomain_window` | `true` opens additional windows with spectrum/waterfall and waveform of the output signal. Only with `display_variant: 2`; uses `pyqtgraph` (part of `requirements.txt`) |
 
 The debug option is only working at Raspberry Pi OS / Linux.
@@ -668,8 +671,9 @@ stemlab_live_sample_rate: 1250000     # only COHI-Stream; 250000 / 500000 / 1250
 - Level: the live upconverter delivers carriers with peaks of up to approx. 1.8 times the carrier amplitude. The 14 bit interface is therefore driven such that the sum of the live stations (and in COHI-Player+Stream additionally the WAV baseband) has headroom; the WAV baseband keeps the level it has in COHI-Player. If the sum would still overload the interface, a slow peak limiter reduces the gain (message `level limiter active` in the log file) instead of clipping, which would produce heterodyne whistles. The field strength control (see 5.6) and `autovol` work as usual.
 - The debug windows (spectrum/waterfall, waveform) work as with the STEMlab: they show the complex baseband around the centre frequency.
 
-### 5.6 Remote control of the station field strength (AMWaveSynth protocol)
+### 5.6 Remote control (AMWaveSynth protocol)
 
+**Station field strength**
 In COHI-Stream and COHI-Player+Stream the field strength of every live station can be changed in real time over the network, using the same protocol as [AMWaveSynth](https://github.com/radiolab81/AMWaveSynthPropagationSimulator). This allows, e.g., the AMWaveSynthPropagationSimulator to simulate band openings and closings around sunrise/sunset.
 
 - The C++ upconverter listens on the UDP port `live_control_port` (default `8888`, all network interfaces; `0` switches it off).
@@ -690,7 +694,22 @@ echo -n "603000:0.3" | nc -u -w0 127.0.0.1 8888
 echo -n "800:12.5" | nc -u -w0 127.0.0.1 8889
 ```
 
-Note: the values are held in the running upconverter process only. It is restarted when the station list is changed (and in COHI-Player+Stream when the recording / sample rate changes); the gains then return to `1.0` until the next command, so the simulator should repeat its values periodically. Recompile the tools with `make` after updating.
+**Noise floor** (`live_noise_port`, default `8890`, `0` = off): one datagram `SNR_DB[:BW_KHZ[:TILT]]` or `off`, e.g. `35`, `35:9` or `35:9:1`. `SNR_DB` is the ratio of an unmodulated carrier with gain 1.0 to the noise in the reference bandwidth `BW_KHZ` (default 9 kHz); `off` (or 100 dB and more) switches the noise off, it is off until the first command. Without `TILT` (or with `TILT` = `0`) it is continuous white noise (Gaussian approximation) over the whole transmitted band, in front of the DAC scaling, so it works for every DAC width and also dithers the quantisation of 8 bit outputs. Like the sferics it follows the live level (`fl2k_live_gain_shift`) and is active only while live stations are running; the noise of a band recording in COHI-Player+Stream is not changed, so only the live part gets the extra noise. With STEMlab / `smisdr_iq` the noise is complex baseband noise within the transmitted band (SNR relative to the carrier in the same bandwidth). Typical values: 40-50 dB local station by day, 20-30 dB in the evening, below 20 dB for night-time DX; at 8 bit the quantisation noise limits the usable SNR to roughly 45-50 dB.
+
+```bash
+echo -n "35" | nc -u -w0 127.0.0.1 8890
+echo -n "off" | nc -u -w0 127.0.0.1 8890
+```
+
+**Spectral tilt** (`TILT` = `1`, optional 3rd field, same protocol and model as the AMWaveSynth modulators): man-made noise falls with frequency according to ITU-R P.372 (`Fam = c - d*log10(f)`, `d` = 27.7, i.e. power density ~ f^-2.77) instead of being white. The model is two cascaded one-pole low-passes at 150 kHz and 400 kHz (flat below 150 kHz). `SNR_DB` then applies at **1 MHz** (the reference frequency of the P.372 values): the noise is stronger below, weaker above, e.g. at 600 kHz roughly +8 dB and at 1.6 MHz roughly -8 dB relative to 1 MHz. `TILT` = `0` switches back to white at runtime, a datagram without the 3rd field is always white (backward compatible). Realisation: `cohi_native_upconverter` generates a real signal directly on the transmit frequency and uses the two one-pole filters exactly as in AMWaveSynth. `cohi_stemlab_live_upconverter` works in complex baseband around the LO, so the low-passes (at RF 0 Hz) cannot be built as one-pole filters there; it applies a 17-tap complex FIR to the white noise whose magnitude response follows the same model over the absolute frequency `LO + f_baseband` (deviation from the model about 0.8 dB rms for the default `stemlab_live_lo_freq` / `stemlab_live_sample_rate`; larger only for a very wide band reaching 0 Hz RF). The FIR costs 17 complex multiply-accumulates per output sample and is only active with `TILT` = `1`. Implementation notes and constants (`NOISE_TILT_*`) are documented at the noise code in both `.cpp` files.
+
+```bash
+echo -n "35:9:1" | nc -u -w0 127.0.0.1 8890
+```
+
+A small generator with location x time-of-day profiles and slow level drift is available as `noise_generator.py` in the AMWaveSynth project (`amtxgui/`); it works here unchanged (`-i <IP of the player> -p 8890`), including its `--tilt` option.
+
+Note: the values are held in the running upconverter process only. It is restarted when the station list is changed (and in COHI-Player+Stream when the recording / sample rate changes); the gains then return to `1.0` and the noise floor to `off` until the next command, so the simulator / generator should repeat its values periodically.
 
 ---
 
