@@ -2,6 +2,7 @@
 # COHI-Player-Universal
 # Live streams (COHI-Stream, COHI-Player+Stream) for I/Q baseband backends
 #   V1.2.8, 04.12.2026: broadband noise floor on its own UDP port (--live-noise-port)
+#   V1.2.10, 14.12.2026 (CPG): without root the live upconverter raises its own priority
 ####################################################
 
 # Mixin for backends that transfer complex baseband I/Q to the hardware
@@ -287,6 +288,11 @@ class IqLiveMixin:
 
     @staticmethod
     def _raise_process_priority(process):
+        # Without root, cohi_stemlab_live_upconverter raises its own priority
+        # (nice -10, needs the file capability cap_sys_nice, 'make caps') and
+        # reports the result in the log; doing it from here is not permitted.
+        if not _IS_WINDOWS and os.geteuid() != 0:
+            return
         try:
             proc = psutil.Process(process.pid)
             if _IS_WINDOWS:

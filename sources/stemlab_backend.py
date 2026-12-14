@@ -5,6 +5,7 @@
 # Modified by radiolab81:
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
 #   V1.2.8, 04.12.2026: live_noise_port (broadband noise floor, UDP)
+#   V1.2.10, 14.12.2026 (CPG): without root the live upconverter raises its own priority
 ####################################################
 
 import logging
@@ -547,6 +548,11 @@ class StemlabBackend(DeviceBackend):
 
     @staticmethod
     def _raise_process_priority(process):
+        # Without root, cohi_stemlab_live_upconverter raises its own priority
+        # (nice -10, needs the file capability cap_sys_nice, 'make caps') and
+        # reports the result in the log; doing it from here is not permitted.
+        if not _IS_WINDOWS and os.geteuid() != 0:
+            return
         try:
             proc = psutil.Process(process.pid)
             if _IS_WINDOWS:

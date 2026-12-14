@@ -16,7 +16,9 @@ Stufe 2 (Fenster mit PyQt5, ohne Desktop in der Konsole):
         - Programmdateien laden, Systempakete (apt) und Python-Pakete installieren,
           Inhalt von sources/ nach <Ziel>/COHI-Player kopieren (eigene
           config_sdr.yaml und Senderlisten bleiben erhalten)
-        - optional: make clean && make, osmo-fl2k (README 4.3), Desktop-Icons
+        - Dateien, die noch root gehören (Start mit sudo), dem Benutzer zurückgeben
+        - optional: make clean && make (+ cap_sys_nice für den Live-Upconverter),
+          osmo-fl2k (README 4.3), Desktop-Icons
           "COHI-Player", "Config COHI" und "COHI Update"
     Block "Optionale Erweiterungen"
         - Beispieldateien herunterladen (Vorgabe: nicht ausgewählt), Liste in
@@ -62,7 +64,7 @@ import zipfile
 # Version dieses Installers: beim Ändern erhöhen, sonst holen sich vorhandene
 # Installationen die neue Version beim Update nicht (Selbst-Update nur bei
 # höherer Versionsnummer)
-SETUP_VERSION = "1.5.0"
+SETUP_VERSION = "1.6.0"
 
 REPO = "CPG-Archive/COHI-Player-Universal"
 BRANCH = "master"
@@ -772,6 +774,82 @@ def install_setup_copy(ui, zpath, target):
 
 
 # ---------------------------------------------------------------------------
+# Betrieb ohne sudo: Dateirechte und Startaufrufe
+# ---------------------------------------------------------------------------
+def count_foreign_owned(path, limit=200000):
+    """Anzahl der Dateien/Ordner unter path, die nicht dem aktuellen Benutzer
+    gehören (z.B. root, weil der Player früher mit sudo lief)"""
+    uid = os.getuid()
+    count, seen = 0, 0
+    try:
+        if os.lstat(path).st_uid != uid:
+            count += 1
+    except OSError:
+        return 0
+    for root, dirs, files in os.walk(path):
+        for name in dirs + files:
+            seen += 1
+            try:
+                if os.lstat(os.path.join(root, name)).st_uid != uid:
+                    count += 1
+            except OSError:
+                pass
+            if seen >= limit:
+                return count
+    return count
+
+
+def fix_ownership(ui, target, manual_steps):
+    """Dateien im Installationsverzeichnis, die einem anderen Benutzer gehören,
+    nach Rückfrage dem aktuellen Benutzer zurückgeben"""
+    if os.geteuid() == 0 or not os.path.isdir(target):
+        return True
+    n = count_foreign_owned(target)
+    if not n:
+        return True
+    import grp
+    user = user_name()
+    group = grp.getgrgid(os.getgid()).gr_name
+    ui.log(T(f"{n} Dateien/Ordner in {target} gehören einem anderen Benutzer",
+             f"{n} files/folders in {target} belong to another user"))
+    return run_root(
+        ui, [f"chown -R {user}:{group} '{target}'"],
+        T(f"{n} Dateien/Ordner in {target} gehören einem anderen Benutzer – meist root, weil der "
+          f"COHI-Player früher mit sudo gestartet wurde. Damit Updates und der Betrieb ohne sudo "
+          f"funktionieren, müssen sie {user} gehören.",
+          f"{n} files/folders in {target} belong to another user – usually root, because "
+          f"COHI-Player used to be started with sudo. For updates and for running without sudo "
+          f"they must belong to {user}."),
+        manual_steps)
+
+
+def find_sudo_starts(target):
+    """Autostart-Einträge und Startskripte, die den Player mit sudo starten:
+    Liste von 'Datei:Zeile: Inhalt'"""
+    import glob
+    home = os.path.expanduser("~")
+    patterns = [
+        "~/.config/autostart/*.desktop", "~/.config/labwc/autostart", "~/.config/wayfire.ini",
+        "~/.config/lxsession/*/autostart", "/etc/xdg/autostart/*.desktop",
+        "/etc/xdg/labwc/autostart", "/etc/xdg/lxsession/*/autostart", "/etc/rc.local",
+        "~/Desktop/*.desktop", "~/Schreibtisch/*.desktop", "~/*.sh",
+        os.path.join(target, "*.sh"), os.path.join(target, APP_SUBDIR, "*.sh"),
+    ]
+    hits = []
+    for pattern in patterns:
+        for path in sorted(glob.glob(os.path.expanduser(pattern))):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    for no, line in enumerate(fh, start=1):
+                        if "sudo" in line and "cohi_player_main" in line:
+                            shown = "~" + path[len(home):] if path.startswith(home + os.sep) else path
+                            hits.append(f"{shown}:{no}: {line.strip()[:120]}")
+            except OSError:
+                continue
+    return hits
+
+
+# ---------------------------------------------------------------------------
 # Zustand der Installation
 # ---------------------------------------------------------------------------
 def load_state(target):
@@ -823,7 +901,37 @@ class Installer:
             ui.log(T("nach make fehlen: ", "missing after make: ") + ", ".join(missing))
             return False
         ui.log(T("C++-Tools für diesen Rechner übersetzt", "C++ tools compiled for this computer"))
+        self.set_priority_capability()
         return True
+
+    def set_priority_capability(self):
+        """cohi_stemlab_live_upconverter darf ohne root seine Priorität erhöhen
+        (Dateiberechtigung cap_sys_nice, nur für diese eine Datei; entspricht
+        'make caps'). Muss nach jedem neuen Übersetzen wiederholt werden."""
+        ui = self.ui
+        tool = os.path.join(self.app_dir, "cohi_stemlab_live_upconverter")
+        if not os.path.isfile(tool):
+            return
+
+        def find_setcap():
+            return shutil.which("setcap") or next(
+                (p for p in ("/usr/sbin/setcap", "/sbin/setcap") if os.path.isfile(p)), None)
+        setcap = find_setcap()
+        if not setcap:
+            ensure_apt_packages(ui, ["libcap2-bin"],
+                                T("Für die Berechtigung des Live-Upconverters wird setcap benötigt.",
+                                  "setcap is needed for the permission of the live upconverter."),
+                                self.manual_steps)
+            setcap = find_setcap()
+        if not setcap:
+            self.manual_steps.append(f"cd {self.app_dir} && make caps")
+            return
+        run_root(ui, [f"{setcap} cap_sys_nice+ep '{tool}'"],
+                 T("Damit der Live-Upconverter ohne root mit erhöhter Priorität (nice -10) laufen "
+                   "kann, bekommt er die Berechtigung cap_sys_nice (nur diese eine Datei).",
+                   "So that the live upconverter can run with raised priority (nice -10) without "
+                   "root, it gets the permission cap_sys_nice (only this one file)."),
+                 self.manual_steps)
 
     # --- osmo-fl2k (README 4.3) ---------------------------------------------
     def install_fl2k(self):
@@ -1764,6 +1872,9 @@ def perform_cohi(ui, cfg, prog, manual_steps):
     os.makedirs(target, exist_ok=True)
     set_log_for(target)
     file_log(f"=== COHI-Player nach {target}, Python {env}")
+    # Dateien, die noch root gehören (früherer Start mit sudo), zurückgeben -
+    # sonst scheitern Download, Update und das Schreiben der Einstellungen
+    fix_ownership(ui, target, manual_steps)
     state = load_state(target)
     results = {}
 
@@ -1851,6 +1962,13 @@ def perform_cohi(ui, cfg, prog, manual_steps):
                   "options": {k: bool(cfg.get(k)) for k in ("icons", "make", "fl2k")},
                   "results": results})
     save_state(target, state)
+
+    for hit in find_sudo_starts(target):
+        ui.log(T("Hinweis: hier wird der COHI-Player mit sudo gestartet: ",
+                 "Note: COHI-Player is started with sudo here: ") + hit)
+        manual_steps.append(T("'sudo' aus dem Startaufruf entfernen (der Player braucht kein root "
+                              "mehr): ", "remove 'sudo' from the start command (the player no "
+                              "longer needs root): ") + hit)
 
     ui.log(T(f"\nCOHI-Player ist installiert in {app_dir}",
              f"\nCOHI-Player is installed in {app_dir}"))

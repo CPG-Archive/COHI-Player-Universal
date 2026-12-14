@@ -2,9 +2,11 @@
 # COHI-Player-Universal
 # V1.0.0, 24.10.2026
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
+#   V1.2.10, 14.12.2026 (CPG): shutdown without root (systemctl poweroff / sudo -n shutdown)
 ####################################################
 
 import logging
+import os
 import platform
 import subprocess
 
@@ -91,9 +93,31 @@ class SystemWorker(QObject):
 
         self.shutdownFinished.emit()
 
-    @staticmethod
-    def _shutdown_host_os():
+    def _shutdown_host_os(self):
         if platform.system() == "Windows":
             subprocess.call(["shutdown", "/s", "/t", "0"])
+            return
+        # Linux: as root directly; otherwise "systemctl poweroff" (allowed for
+        # the user of the local desktop session) and, if that is refused (e.g.
+        # while another session such as VNC / Pi Connect is open),
+        # "sudo -n shutdown" (works for users with password-free sudo, e.g. pi)
+        if os.geteuid() == 0:
+            attempts = [["shutdown", "-h", "now"]]
         else:
-            subprocess.call(["shutdown", "-h", "now"])
+            attempts = [["systemctl", "poweroff"], ["sudo", "-n", "shutdown", "-h", "now"]]
+        for command in attempts:
+            try:
+                result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, timeout=20)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                logger.warning("shutdown: '%s' failed: %s", " ".join(command), exc)
+                continue
+            if result.returncode == 0:
+                logger.info("shutdown: '%s' accepted", " ".join(command))
+                return
+            logger.warning("shutdown: '%s' refused (exit code %s): %s", " ".join(command),
+                           result.returncode,
+                           result.stdout.decode(errors="replace").strip()[:200])
+        self.errorOccurred.emit(tr(
+            "The computer could not be shut down (no permission). Please shut it down "
+            "via the system menu."))

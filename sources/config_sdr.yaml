@@ -8,6 +8,7 @@
 #   V1.2.7, 01.12.2026: #EXTPARAM_BW / Bandbreite is applied as low-pass filter in COHI-Stream
 #   V1.2.8, 04.12.2026: live_noise_port (broadband noise floor)
 #   V1.2.9, 05.12.2026: noise floor datagram with optional spectral tilt (3rd field, ITU-R P.372)
+#   V1.2.10, 14.12.2026 (CPG): wav_scan_mode (suffix / chain)
 ####################################################
 
 # Configuration file of COHI-Player-Universal.
@@ -47,10 +48,22 @@ address: 0.0.0.0
 
 # Directories with the WAV recordings. Any number of entries is possible
 # (filename, filename2, filename3, ...); subdirectories are searched as well.
-# Only files whose name ends with "_0.wav" are found. Directories that do not
+# Which files are found is set by wav_scan_mode below. Directories that do not
 # exist (e.g. a USB stick that is not plugged in) are simply skipped.
 filename: /media/pi
 filename2: /home/pi/COHIRADIA/WAV
+
+# How the WAV recordings are found in the directories above:
+#   suffix - only files whose name ends with "_0.wav" (start file of a chain
+#            of recordings) - default, also if this entry is missing
+#   chain  - all .wav files (also .WAV) of every directory are analysed via
+#            the entry "nextfilename" in their header: single files and start
+#            files of chains are listed, whatever their name; files that are
+#            part of a chain are hidden. Chained files must lie in the same
+#            directory. In a ring of chained files without a start file the
+#            file with the smallest name (natural order, "part_2" before
+#            "part_10") is used as start file.
+wav_scan_mode: suffix
 
 # true = the shutdown button also shuts down the computer (Raspberry Pi or
 # Windows PC); with STEMlab the STEMlab is always shut down as well.

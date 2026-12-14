@@ -2,6 +2,11 @@
 # COHI-Player-Universal
 # V1.2.0, 12.11.2026
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
+#   V1.2.10, 14.12.2026 (CPG): message boxes always in the foreground (_message_box);
+#   debug windows are attached to the main window and closed on shutdown -
+#   a confirmation hidden behind a debug window blocked all input
+#   V1.2.10, 14.12.2026 (CPG): fixed Qt look independent of the desktop (qt_look.py:
+#   X11/XWayland, Fusion style, no qt5ct theme) - as with the former sudo start
 ####################################################
 
 import logging
@@ -19,6 +24,7 @@ import live_streams
 from COHI_player_UI import Ui_MainWindow
 from backend_factory import backend_display_name
 from i18n import install_qt_translator, tr
+from qt_look import apply_qt_environment, apply_qt_style
 from constants import (DEFAULT_LOG_MODE, JUNKSIZE, LOG_FILE_NAME, LOG_MODE_APPEND,
                         LOG_MODE_SESSION, TIMESCALER, VALID_LOG_MODES, normalize_log_mode)
 from player_config import ConfigError, PlayerConfig
@@ -395,8 +401,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             return
         loaded = live_streams.load_station_list(path)
         if not loaded:
-            QMessageBox.warning(self, tr("Load station list"),
-                                 tr("No valid stations found in {file}.").format(file=path))
+            self._message_box(QMessageBox.Warning, tr("Load station list"),
+                              tr("No valid stations found in {file}.").format(file=path))
             return
         self._live_stations = loaded
         self._current_stations_path = path
@@ -423,8 +429,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         try:
             live_streams.save_station_list(self._live_stations, path)
         except OSError as exc:
-            QMessageBox.warning(self, tr("Save station list"),
-                                 tr("Saving failed: {error}").format(error=exc))
+            self._message_box(QMessageBox.Warning, tr("Save station list"),
+                              tr("Saving failed: {error}").format(error=exc))
             return
         self._current_stations_path = path
         self._stations_dirty = False
@@ -447,8 +453,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self._notify_live_stations_changed()
         elif action == StationEditDialog.ACTION_MODIFY:
             if station is None:
-                QMessageBox.information(self, tr("Edit station"),
-                                         tr("Please select a row in the table first."))
+                self._message_box(QMessageBox.Information, tr("Edit station"),
+                                  tr("Please select a row in the table first."))
             else:
                 self._live_stations[row] = live_streams.inherit_playlist(dialog.get_station(), station)
                 self._stations_dirty = True
@@ -456,8 +462,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 self._notify_live_stations_changed()
         elif action == StationEditDialog.ACTION_DELETE:
             if station is None:
-                QMessageBox.information(self, tr("Delete station"),
-                                         tr("Please select a row in the table first."))
+                self._message_box(QMessageBox.Information, tr("Delete station"),
+                                  tr("Please select a row in the table first."))
             else:
                 del self._live_stations[row]
                 self._stations_dirty = True
@@ -466,7 +472,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def _fatal_error(self, message):
         logger.critical(message)
-        QMessageBox.critical(self, tr("FATAL ERROR"), message)
+        self._message_box(QMessageBox.Critical, tr("FATAL ERROR"), message)
         sys.exit(1)
 
     def _setup_threads(self):
@@ -542,8 +548,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.playing_live_streams.setText(tr("error: {message}").format(message=message))
         if tr("not found") in message and (
                 "cohi_native_upconverter" in message or "cohi_stemlab_live_upconverter" in message):
-            QMessageBox.critical(
-                self, tr("C++ tool not found"),
+            self._message_box(
+                QMessageBox.Critical, tr("C++ tool not found"),
                 f"{message}\n\n"
                 + tr("Please run 'make' in the installation directory to compile the "
                      "required C++ tools (see Makefile)."))
@@ -633,7 +639,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if self._debug_spectrum_window_instance is None:
             from debug_windows import SpectrumWaterfallWindow
             is_complex = self._debug_tap_hwconfig()
-            self._debug_spectrum_window_instance = SpectrumWaterfallWindow(self._debug_bridge, is_complex)
+            self._debug_spectrum_window_instance = SpectrumWaterfallWindow(self._debug_bridge, is_complex, parent=self)
         self._debug_spectrum_window_instance.show()
         self._debug_spectrum_window_instance.raise_()
         self._debug_spectrum_window_instance.activateWindow()
@@ -644,7 +650,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if self._debug_timedomain_window_instance is None:
             from debug_windows import TimeDomainWindow
             is_complex = self._debug_tap_hwconfig()
-            self._debug_timedomain_window_instance = TimeDomainWindow(self._debug_bridge, is_complex)
+            self._debug_timedomain_window_instance = TimeDomainWindow(self._debug_bridge, is_complex, parent=self)
         self._debug_timedomain_window_instance.show()
         self._debug_timedomain_window_instance.raise_()
         self._debug_timedomain_window_instance.activateWindow()
@@ -753,13 +759,37 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
         logger.warning("seek target outside the track: %s", relative_position)
 
+    def _message_box(self, icon, title, text, buttons=QMessageBox.Ok,
+                     default=QMessageBox.NoButton):
+        """Modal message box that cannot disappear behind other windows of the
+        program (e.g. the debug windows). A modal dialog hidden behind another
+        window blocks every input of the program and looks like a frozen GUI,
+        while timers, status display and streaming keep running."""
+        box = QMessageBox(icon, title, text, buttons, self)
+        if default != QMessageBox.NoButton:
+            box.setDefaultButton(default)
+        box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        box.show()
+        box.raise_()
+        box.activateWindow()
+        return box.exec_()
+
+    def _close_debug_windows(self):
+        for attribute in ("_debug_spectrum_window_instance", "_debug_timedomain_window_instance"):
+            window = getattr(self, attribute, None)
+            if window is not None:
+                window.close()
+
     def _on_shutdown_clicked(self):
-        answer = QMessageBox.question(
-            self, tr("Confirm shutdown"),
+        answer = self._message_box(
+            QMessageBox.Question, tr("Confirm shutdown"),
             tr("Do you really want to shut down the system?"),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return
+
+        # 3. debug windows first, so that nothing covers later messages
+        self._close_debug_windows()
 
         if hasattr(self, "playback_worker"):
             self.playback_worker.request_stop(full_shutdown=True)
@@ -768,8 +798,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def closeEvent(self, event):
         if getattr(self, "_stations_dirty", False):
-            answer = QMessageBox.question(
-                self, tr("Unsaved changes"),
+            answer = self._message_box(
+                QMessageBox.Question, tr("Unsaved changes"),
                 tr("The live station list has been modified and not saved yet. "
                    "Quit anyway?"),
                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
@@ -782,6 +812,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 if self._stations_dirty:
                     event.ignore()
                     return
+
+        self._close_debug_windows()
 
         if not hasattr(self, "system_worker"):
             event.accept()
@@ -805,7 +837,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
 if __name__ == "__main__":
     setup_logging(_peek_log_mode())
+    qt_style = apply_qt_environment()
     app = QApplication(sys.argv)
+    apply_qt_style(app, qt_style)
+    logging.getLogger(__name__).info(
+        "user interface: Qt platform %s, style %s", app.platformName(), app.style().objectName())
     install_qt_translator(app)
     win = MainWindow()
     win.show()

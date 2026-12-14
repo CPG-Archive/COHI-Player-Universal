@@ -2,6 +2,7 @@
 # COHI-Player-Universal
 # V1.0.0, 24.10.2026
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
+#   V1.2.10, 14.12.2026 (CPG): priority of ffmpeg / fl2k_file without root only noted in the log
 ####################################################
 
 import logging
@@ -211,6 +212,11 @@ class Fl2kBackend(DeviceBackend):
                 proc.nice(psutil.HIGH_PRIORITY_CLASS)
             else:
                 proc.nice(-10)
+        except psutil.AccessDenied:
+            # running without root: ffmpeg / fl2k_file keep the normal priority
+            logger.info("process priority of %s not raised (no root) - runs with normal priority",
+                        os.path.basename(str(process.args[0]) if isinstance(process.args, list)
+                                         else str(process.args)))
         except psutil.Error as exc:
             logger.warning("process priority could not be set: %s", exc)
 

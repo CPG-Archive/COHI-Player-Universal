@@ -6,9 +6,13 @@
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
 #   V1.2.6, 30.11.2026: settings smisdr_mode_switch, smisdr_iq_dsp, smisdr_duc_commands (parlioSDR operating mode)
 #   V1.2.8, 04.12.2026: live_noise_port (broadband noise floor, UDP)
+#   V1.2.10, 14.12.2026 (CPG): wav_scan_mode (suffix / chain): recognition of chained WAV files via the
+#                              header entry "nextfilename"; protection against rings of chained files
 ####################################################
 
 import logging
+import os
+import re
 import time
 from pathlib import Path
 
@@ -23,6 +27,15 @@ logger = logging.getLogger(__name__)
 
 VALID_PROGRAM_VARIANTS = ("COHI-Player", "COHI-Stream", "COHI-Player+Stream")
 DEFAULT_PROGRAM_VARIANT = "COHI-Player"
+
+# How WAV recordings are found (config_sdr.yaml: wav_scan_mode):
+#   suffix - only files ending with "_0.wav" (start file of a chain), as before
+#   chain  - all .wav files of a directory are analysed via the header entry
+#            "nextfilename"; single files and start files of chains are listed
+WAV_SCAN_MODE_SUFFIX = "suffix"
+WAV_SCAN_MODE_CHAIN = "chain"
+VALID_WAV_SCAN_MODES = (WAV_SCAN_MODE_SUFFIX, WAV_SCAN_MODE_CHAIN)
+DEFAULT_WAV_SCAN_MODE = WAV_SCAN_MODE_SUFFIX
 
 VALID_DISPLAY_VARIANTS = (1, 2)
 DEFAULT_DISPLAY_VARIANT = 1
@@ -57,6 +70,7 @@ class PlayerConfig:
         self.agc_interval = 0
         self.hwconfig = "stemlab"
         self.log_mode = DEFAULT_LOG_MODE
+        self.wav_scan_mode = DEFAULT_WAV_SCAN_MODE
         self.fl2k_tool_path = None
         self.ffmpeg_tool_path = None
         self.fl2k_upconverter = "ffmpeg"
@@ -250,6 +264,12 @@ class PlayerConfig:
             raise ConfigError(tr("invalid value for {key} in {file} (known: {valid})").format(
                 key="log_mode", file=self.CONFIG_FILE, valid=", ".join(VALID_LOG_MODES)))
 
+        try:
+            self.wav_scan_mode = parse_wav_scan_mode(self._raw_config.get("wav_scan_mode"))
+        except ValueError:
+            raise ConfigError(tr("invalid value for {key} in {file} (known: {valid})").format(
+                key="wav_scan_mode", file=self.CONFIG_FILE, valid=", ".join(VALID_WAV_SCAN_MODES)))
+
         raw_language = self._raw_config.get("language")
         self.language = normalize_language(raw_language)
         if raw_language is not None and str(raw_language).strip().lower() not in ("en", "de", "auto"):
@@ -379,20 +399,28 @@ class PlayerConfig:
     def scan_tracks(self):
         self.tracks = []
         header_tools = WavHeaderTools()
+        chain_mode = self.wav_scan_mode == WAV_SCAN_MODE_CHAIN
+        resolve = _resolve_next_chain if chain_mode else _resolve_next_suffix
 
         for media_path in self.media_paths:
-            start_files = sorted(str(p) for p in Path(media_path).rglob("*_0.wav"))
-            logger.info("directory %s: %d WAV start file(s) found", media_path, len(start_files))
+            if chain_mode:
+                start_files = find_chain_start_files(media_path, header_tools)
+                logger.info("directory %s: %d WAV start file(s) found (wav_scan_mode: chain)",
+                            media_path, len(start_files))
+            else:
+                start_files = sorted(str(p) for p in Path(media_path).rglob("*_0.wav"))
+                logger.info("directory %s: %d WAV start file(s) found", media_path, len(start_files))
 
             for start_file in start_files:
-                track = self._build_track(start_file, header_tools)
+                track = self._build_track(start_file, header_tools, resolve)
                 if track:
                     self.tracks.append(track)
 
         if not self.tracks:
             logger.warning("no playable WAV files found")
 
-    def _build_track(self, start_file, header_tools):
+    def _build_track(self, start_file, header_tools, resolve=None):
+        resolve = resolve or _resolve_next_suffix
         header = header_tools.read_header(start_file)
         if not header:
             logger.warning("invalid or unknown WAV header: %s", start_file)
@@ -408,17 +436,164 @@ class PlayerConfig:
         segments = []
         stop_byte = header["true_datachunksize"]
         segments.append(TrackSegment(start_file, 0, stop_byte))
+        # every file only once: a ring of chained files (A -> B -> A) would
+        # otherwise be followed endlessly
+        played = {_same_file_key(start_file)}
 
-        while ".wav" in header["nextfilename"]:
-            next_name = header["nextfilename"].rstrip("\x00").strip()
-            next_file = directory / next_name
+        while True:
+            next_file = resolve(directory, header["nextfilename"])
+            if next_file is None:
+                break
             if not next_file.exists():
                 logger.warning("chained file not found: %s", next_file)
                 break
+            key = _same_file_key(next_file)
+            if key in played:
+                logger.info("%s: chain returns to %s - end of the chain (ring)",
+                            start_file, next_file.name)
+                break
+            played.add(key)
 
             header = header_tools.read_header(str(next_file))
+            if not header:
+                logger.warning("invalid or unknown WAV header in chained file %s - end of the chain",
+                               next_file)
+                break
             start_byte = stop_byte + 1
             stop_byte = start_byte + header["true_datachunksize"]
             segments.append(TrackSegment(str(next_file), start_byte, stop_byte))
 
         return segments
+
+
+# ---------------------------------------------------------------------------
+# Chained WAV files (header entry "nextfilename")
+# ---------------------------------------------------------------------------
+def parse_wav_scan_mode(value):
+    """Value of wav_scan_mode; missing or empty = suffix (as before)"""
+    mode = str(value).strip().lower() if value is not None else ""
+    if not mode:
+        return DEFAULT_WAV_SCAN_MODE
+    if mode not in VALID_WAV_SCAN_MODES:
+        raise ValueError(mode)
+    return mode
+
+
+def _same_file_key(path):
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def _resolve_next_suffix(directory, raw_name):
+    """Follow-up file as before (wav_scan_mode: suffix): the header entry is
+    taken as file name in the same directory"""
+    if ".wav" not in raw_name:
+        return None
+    return directory / raw_name.rstrip("\x00").strip()
+
+
+def _resolve_next_chain(directory, raw_name, names_by_lower=None):
+    """Follow-up file for wav_scan_mode: chain. Chained files always lie in the
+    same directory, so only the file name of the entry counts (a path written
+    by Windows software is ignored); if the spelling differs only in upper and
+    lower case, the existing file is used."""
+    name = raw_name.split("\x00", 1)[0].strip()
+    name = name.replace("\\", "/").rsplit("/", 1)[-1]
+    if not name.lower().endswith(".wav"):
+        return None
+    candidate = directory / name
+    if candidate.exists():
+        return candidate
+    if names_by_lower is None:
+        try:
+            names_by_lower = {n.lower(): n for n in os.listdir(directory)}
+        except OSError:
+            return candidate
+    actual = names_by_lower.get(name.lower())
+    return directory / actual if actual else candidate
+
+
+def natural_key(name):
+    """Sort key "teil_2" < "teil_10" (numbers compared as numbers)"""
+    parts = re.split(r"(\d+)", name)
+    return [int(p) if p.isdigit() else p.lower() for p in parts], name
+
+
+def find_chain_start_files(media_path, header_tools):
+    """wav_scan_mode: chain - start files of all directories below media_path:
+    single files and start files of chains, but no files that are part of a
+    chain. Every directory is analysed on its own (chained files always lie in
+    the same directory)."""
+    names_by_dir = {}
+    for path in Path(media_path).rglob("*"):
+        if path.suffix.lower() == ".wav" and path.is_file():
+            names_by_dir.setdefault(path.parent, []).append(path.name)
+    start_files = []
+    for directory, names in names_by_dir.items():
+        start_files += chain_start_files_in_directory(directory, names, header_tools)
+    return sorted(start_files)
+
+
+def chain_start_files_in_directory(directory, names, header_tools):
+    """Analyse the .wav files of one directory.
+
+    - part of a chain: another file of the directory names it as its follow-up
+      file ("nextfilename") - not listed
+    - start file: no other file names it as follow-up file (this includes
+      single files without follow-up file) - listed
+    - ring without such a file: the file with the smallest name (natural sort
+      order) is used as start file
+    Returns the full paths of the start files."""
+    names_by_lower = {n.lower(): n for n in names}
+    links = {}
+    for name in names:
+        try:
+            header = header_tools.read_header(str(directory / name))
+        except OSError as exc:
+            logger.warning("%s could not be read: %s", directory / name, exc)
+            continue
+        if not header:
+            logger.warning("invalid or unknown WAV header: %s", directory / name)
+            continue
+        next_file = _resolve_next_chain(directory, header.get("nextfilename", ""), names_by_lower)
+        links[name] = next_file.name if next_file is not None else None
+
+    valid = set(links)
+    referenced_by = {}
+    for name, next_name in links.items():
+        if next_name in valid:
+            referenced_by.setdefault(next_name, []).append(name)
+    for next_name, sources in referenced_by.items():
+        if len(sources) > 1:
+            logger.warning("%s: %s is named as follow-up file by several files (%s)",
+                           directory, next_name, ", ".join(sorted(sources, key=natural_key)))
+
+    starts = sorted((n for n in valid if n not in referenced_by), key=natural_key)
+    reached = set()
+    for start in starts:
+        current, seen = start, set()
+        while current in valid and current not in seen:
+            seen.add(current)
+            reached.add(current)
+            current = links[current]
+
+    rings = 0
+    for name in sorted(valid - reached, key=natural_key):
+        if name in reached:
+            continue
+        members, current = [], name
+        while current in valid and current not in members:
+            members.append(current)
+            current = links[current]
+        ring = members[members.index(current):] if current in members else members
+        start = min(ring, key=natural_key)
+        starts.append(start)
+        reached.update(members)
+        rings += 1
+        logger.info("%s: ring of %d chained files without start file - %s is used as start file",
+                    directory, len(ring), start)
+
+    hidden = len(valid) - len(starts)
+    if hidden or rings:
+        logger.info("%s: %d start file(s), %d file(s) part of a chain%s", directory, len(starts),
+                    hidden, f", {rings} ring(s)" if rings else "")
+    return [str(directory / name) for name in starts]

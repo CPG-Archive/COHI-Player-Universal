@@ -4,6 +4,8 @@
 # V1.0.0, 24.10.2026
 # V1.2.1, 21.11.2026, CPG
 # V1.2.2, 23.11.2026, RL81
+# V1.2.10, 14.12.2026, CPG: fixed Qt look independent of the desktop (qt_look.py);
+#   smaller font in fixed pixel sizes on small displays (3.5")
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
 ####################################################
 
@@ -12,6 +14,7 @@ from pathlib import Path
 
 import i18n
 from i18n import tr
+from qt_look import apply_qt_environment, apply_qt_style
 from cohi_config_setup import (
     hwconfig_options, program_variant_options, display_variant_options,
     LIVE_VARIANTS, read_file, parse_current_values, replace_yaml_value,
@@ -137,9 +140,11 @@ EXIT_BUTTON_STYLE = """
 
 if _PYQT5_AVAILABLE:
     class ConfigWindow(QWidget):
-        def __init__(self, config_path):
+        def __init__(self, config_path, compact=False):
             super().__init__()
             self.config_path = config_path
+            # compact: kleines Display (3.5") - Schrift in festen Pixelgroessen, siehe _run_gui
+            self.compact = compact
             self.original_text = read_file(config_path)
             self.current = parse_current_values(self.original_text, config_path)
 
@@ -209,7 +214,10 @@ if _PYQT5_AVAILABLE:
 
             title_label = QLabel(title)
             title_font = QFont()
-            title_font.setPointSize(12)
+            if self.compact:
+                title_font.setPixelSize(COMPACT_TITLE_PIXEL_SIZE)
+            else:
+                title_font.setPointSize(12)
             title_font.setBold(True)
             title_label.setFont(title_font)
             layout.addWidget(title_label)
@@ -221,7 +229,11 @@ if _PYQT5_AVAILABLE:
             for value, description in options:
                 btn = QPushButton(f"{value}\n{description}")
                 btn.setCheckable(True)
-                btn.setMinimumHeight(44)
+                if self.compact:
+                    # zwei Textzeilen + Innenabstand (2 x 6 px) + Rahmen (2 x 2 px) + Reserve
+                    btn.setMinimumHeight(2 * btn.fontMetrics().lineSpacing() + 20)
+                else:
+                    btn.setMinimumHeight(44)
                 btn.setStyleSheet(OPTION_BUTTON_STYLE)
                 btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
                 if value == current_value:
@@ -311,6 +323,21 @@ MAX_WINDOW_WIDTH = 1280
 MAX_WINDOW_HEIGHT = 720
 
 
+# Kleines Display (z.B. 3.5" 480x320): Qt rechnet Punktgroessen ueber die Pixeldichte
+# des Displays in Pixel um. Beim 3.5"-Display ist sie hoch (ca. 165 dpi), die Schrift
+# wird dadurch so gross, dass sie in den Auswahlknoepfen oben und unten abgeschnitten
+# wird. Auf kleinen Displays wird die Schrift deshalb in festen Pixelgroessen gesetzt.
+# Grosse Displays (7" 800x480 und PC) bleiben unveraendert.
+COMPACT_MAX_SCREEN_SIDE = 520
+COMPACT_FONT_PIXEL_SIZE = 11
+COMPACT_TITLE_PIXEL_SIZE = 14
+
+
+def is_compact_screen(width, height, max_side=COMPACT_MAX_SCREEN_SIDE):
+    """True fuer kleine Displays (laengste Seite <= max_side Pixel), auch hochkant."""
+    return max(width, height) <= max_side
+
+
 def compute_window_geometry(avail_x, avail_y, avail_width, avail_height,
                             max_width=MAX_WINDOW_WIDTH, max_height=MAX_WINDOW_HEIGHT):
     """Liefert (x, y, Breite, Hoehe): verfuegbare Flaeche, begrenzt auf max_width x
@@ -325,16 +352,25 @@ def compute_window_geometry(avail_x, avail_y, avail_width, avail_height,
 
 
 def _run_gui(config_path):
+    qt_style = apply_qt_environment()
     app = QApplication(sys.argv)
+    apply_qt_style(app, qt_style)
     i18n.install_qt_translator(app)
     dark_palette = QPalette()
     dark_palette.setColor(QPalette.Window, QColor(30, 30, 30))
     dark_palette.setColor(QPalette.WindowText, QColor(255, 255, 255))
     app.setPalette(dark_palette)
 
-    window = ConfigWindow(config_path)
-
     available = app.desktop().availableGeometry()
+    screen = app.desktop().screenGeometry()
+    compact = is_compact_screen(screen.width(), screen.height())
+    if compact:
+        small_font = QFont(app.font())
+        small_font.setPixelSize(COMPACT_FONT_PIXEL_SIZE)
+        app.setFont(small_font)
+
+    window = ConfigWindow(config_path, compact=compact)
+
     window.setGeometry(*compute_window_geometry(
         available.x(), available.y(), available.width(), available.height()))
 

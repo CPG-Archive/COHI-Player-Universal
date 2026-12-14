@@ -2,6 +2,7 @@
 # COHI-Player-Universal
 # V1.0.1, 31.10.2026
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
+#   V1.2.10, 14.12.2026 (CPG): debug windows attached to the main window (parent, Qt.Window)
 ####################################################
 
 import logging
@@ -70,7 +71,9 @@ if _PYQTGRAPH_AVAILABLE:
 
     class SpectrumWaterfallWindow(QWidget):
         def __init__(self, bridge, is_complex, parent=None):
-            super().__init__(parent)
+            # Qt.Window: own window, but attached to the main window, so that
+            # dialogs of the main window are stacked above it
+            super().__init__(parent, Qt.Window)
             self.is_complex = is_complex
             self.setWindowTitle(tr("COHI-Player Debug: Spectrum / Waterfall"))
             self.resize(800, 700)
@@ -174,7 +177,9 @@ if _PYQTGRAPH_AVAILABLE:
 
     class TimeDomainWindow(QWidget):
         def __init__(self, bridge, is_complex, parent=None):
-            super().__init__(parent)
+            # Qt.Window: own window, but attached to the main window, so that
+            # dialogs of the main window are stacked above it
+            super().__init__(parent, Qt.Window)
             self.is_complex = is_complex
             self._paused = False
             self._min_value = None

@@ -7,6 +7,8 @@
 //   V1.2.8, 04.12.2026: broadband noise floor on its own UDP port (--live-noise-port)
 //   V1.2.9, 05.12.2026: noise floor: switchable ITU-R P.372 spectral tilt (3rd UDP field), same model
 //                       as AMWaveSynth, realised here as a short complex FIR (see NOISE_TILT_TAPS)
+//   V1.2.10, 14.12.2026 (CPG): raises its own priority (nice -10) at start - works without root
+//                              with the file capability cap_sys_nice ('make caps')
 ////////////////////////////////////////////////////
 
 #include <algorithm>
@@ -21,8 +23,10 @@
 #include <vector>
 
 #include <arpa/inet.h>
+#include <cerrno>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <sys/resource.h>
 #include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -629,11 +633,34 @@ bool parse_args(int argc, char** argv, Args& out) {
     return true;
 }
 
+// Raise the own scheduling priority to nice -10. On Linux the nice value
+// belongs to the thread and new threads inherit it, so this is called at the
+// very beginning of main(), before any thread is started (setting it later
+// from outside, e.g. with renice on the PID, only reaches the main thread).
+// Needs root or the file capability cap_sys_nice ('make caps'); without it
+// the tool simply keeps running with normal priority.
+static void raise_own_priority() {
+    const int target = -10;
+    errno = 0;
+    const int current = getpriority(PRIO_PROCESS, 0);
+    if (errno == 0 && current <= target) {
+        return;
+    }
+    if (setpriority(PRIO_PROCESS, 0, target) == 0) {
+        std::fprintf(stderr, "cohi_stemlab_live_upconverter: Prioritaet erhoeht (nice %d)\n", target);
+    } else {
+        std::fprintf(stderr, "cohi_stemlab_live_upconverter: Prioritaet nicht erhoeht (%s) - laeuft "
+                     "mit normaler Prioritaet; Abhilfe ohne root: 'make caps' im "
+                     "Programmverzeichnis\n", std::strerror(errno));
+    }
+}
+
 int main(int argc, char** argv) {
     Args args;
     if (!parse_args(argc, argv, args)) {
         return 1;
     }
+    raise_own_priority();
 
     LiveSetupResult setup = setup_live_channels(args.live_channels, args.lo_freq, args.iq_sample_rate);
     std::vector<LiveChannel>& live_channels = setup.channels;

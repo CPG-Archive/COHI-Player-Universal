@@ -6,6 +6,7 @@
 #   V1.1.0, 10.11.2026: smiSDR / parlioSDR output with 8 to 14 bit DAC formats
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
 #   V1.2.6, 30.11.2026: texts of the parlioSDR operating mode (mode raw / mode duc)
+#   V1.2.10, 14.12.2026 (CPG): text for a refused shutdown without root
 ####################################################
 
 TEXTS = {
@@ -73,6 +74,8 @@ TEXTS = {
         "unerwarteter Fehler bei der Gerätekonfiguration: {error}",
     "station list could not be updated: {error}": "Senderliste konnte nicht aktualisiert werden: {error}",
     "shutting down host system ...": "fahre Rechner herunter ...",
+    "The computer could not be shut down (no permission). Please shut it down via the system menu.":
+        "Der Rechner konnte nicht heruntergefahren werden (keine Berechtigung). Bitte über das Systemmenü herunterfahren.",
     "unexpected error during shutdown: {error}": "unerwarteter Fehler beim Herunterfahren: {error}",
     "no WAV files found, playback not possible": "keine WAV-Dateien gefunden, Wiedergabe nicht möglich",
     "invalid header: {file}": "ungültiger Header: {file}",

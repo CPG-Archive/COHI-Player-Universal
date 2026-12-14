@@ -1,7 +1,7 @@
 # COHI-Player-Universal
 
 
-**Version 1.2.9** · License: [GPL-3.0](LICENSE)
+**Version 1.2.10** · License: [GPL-3.0](LICENSE)
 
 Original author: Claus Peter Gallenmiller (v1.0.0, [CPG-Archive/COHI-Player-Universal](https://github.com/CPG-Archive/COHI-Player-Universal)).
 Extensions by radiolab81:
@@ -18,6 +18,7 @@ Extensions by radiolab81:
 - **v1.2.7** (01.12.2026, RL81): COHI-Stream: the audio bandwidth of a station (`Bandbreite` / `#EXTPARAM_BW`) is now applied to the stream audio as a low-pass filter (ffmpeg, approx. 24 dB/octave) instead of being display only; the decoder log line shows bandwidth and filter
 - **v1.2.8** (04.12.2026, RL81): broadband noise floor for the live stations on its own UDP port (`live_noise_port`, default `8890`, AMWaveSynth protocol, see 5.6); sferics: the amplitude of a lightning is limited in `cohi_native_upconverter` (protection against integer overflow)
 - **v1.2.9** (05.12.2026, RL81): noise floor: switchable ITU-R P.372 spectral tilt as optional 3rd field of the noise datagram (`SNR_DB[:BW_KHZ[:TILT]]`, see 5.6), model taken over from AMWaveSynth; without the 3rd field the noise stays white as before
+- **v1.2.10** (14.12.2026, CPG): new `wav_scan_mode: chain` – recordings with any file name are recognised as single file, start file or part of a chain via the header entry "nextfilename" (default `suffix` unchanged, see 2.1); protection against rings of chained files; COHI-Player runs without `sudo` (shutdown via `systemctl poweroff`, `make caps` for the priority of the live upconverter, see 6.1.1); fixed Qt look independent of the desktop (`qt_look.py`); confirmation dialogs always in the foreground and debug windows attached to the main window (fixes a frozen user interface)
 
   
 COHI-Player turns a Raspberry Pi or PC into a small "broadcast station" for vintage radios. It replays recordings of complete AM broadcast bands and/or current internet radio streams on several freely selectable carrier frequencies at the same time, so that an old receiver can be tuned across the dial just like in its day. 
@@ -57,11 +58,19 @@ Replays I/Q WAV recordings in the SDR formats "auxi" (SDRuno, including chained 
 
 ![COHI-Player](www/cohi_player.png)
 
-> **File naming – important:** COHI-Player only finds recordings whose file name ends with **`_0.wav`** (e.g. `MW_Berlin_1936_0.wav`). All other WAV files are ignored.
+> **File naming – important:** by default (`wav_scan_mode: suffix`) COHI-Player only finds recordings whose file name ends with **`_0.wav`** (e.g. `MW_Berlin_1936_0.wav`). All other WAV files are ignored.
 >
 > - The configured directories are searched **including all subdirectories**; the recordings are played in alphabetical order.
 > - On Linux the ending is case-sensitive: `_0.WAV` is **not** found.
 > - Long recordings that are split into several files (`…_1.wav`, `…_2.wav`, …) are usually linked via the "nextfilename" entry in the WAV header in case the files have standard wav headers as required for COHIRADIA. Only the first file (`_0.wav`) is listed; the following parts are played automatically.
+>
+> **Recordings with other names** (`wav_scan_mode: chain` in `config_sdr.yaml`): many providers of spectrum recordings do not use the `_0.wav` convention. In this mode all `.wav` files (also `.WAV`) of every directory are analysed via the "nextfilename" entry in their header:
+>
+> - **single files** and **start files of chains** are listed, whatever their name;
+> - files that are **part of a chain** (named as follow-up file by another file) are hidden and played automatically after their predecessor;
+> - chained files must lie in the **same directory**; if the header contains a path (e.g. written by Windows software), only the file name counts;
+> - a **ring** of chained files without a start file is played from the file with the smallest name (natural order: `part_2` before `part_10`), once around;
+> - a chain whose follow-up file is missing ends there (note in the log file).
 
 ### 2.2 COHI-Stream
 
@@ -200,7 +209,7 @@ The installer speaks German if the system language is German, otherwise English.
 |--------|---------|-------------|
 | Program files | always | downloads the repository from GitHub (no `git` needed), installs the missing system packages (`apt`) and the Python packages from `requirements.txt`, copies the content of `sources/` to `~/COHIRADIA/COHI-Player` |
 | Desktop icons | on | icons **COHI-Player**, **Config COHI** and **COHI Update** on the desktop and in the start menu |
-| C++ tools | on | `make clean && make` (see 4.2) |
+| C++ tools | on | `make clean && make` (see 4.2), then `cap_sys_nice` for the live upconverter (see 6.1.1) |
 | osmo-fl2k driver | off | builds and installs osmo-fl2k (see 4.3) – only needed for the FL2K USB-VGA dongle |
 
 **Block "Optional extensions"**
@@ -324,6 +333,14 @@ make
 
 > **Always compile on the target device.** The tools are optimised for the CPU they are built on (`-march=native`). A binary compiled on a Raspberry Pi 5 crashes silently on a Raspberry Pi 4. If you move the installation to another Pi model, run `make clean && make` there.
 
+Afterwards, so that the live upconverter of COHI-Stream can raise its priority without root (see 6.1.1):
+
+```bash
+make caps
+```
+
+This has to be repeated after every `make clean && make`; the installer does it automatically.
+
 ### 4.3 Installation of osmo-fl2k drivers
 
 For the correct function of the **FL2K USB-to-VGA dongle** (osmo-fl2k) the correct installation of its driver is essential. Detailed information can be found in the [osmo-fl2k wiki](https://osmocom.org/projects/osmo-fl2k/wiki). 
@@ -405,6 +422,7 @@ Both tools accept the path to a different configuration file as an optional argu
 | `program_variant` | `COHI-Player` / `COHI-Stream` / `COHI-Player+Stream` | Program mode |
 | `display_variant` | `1` / `2` | `1` = 3.5" display (480×320), `2` = 7" or larger |
 | `filename`, `filename2`, `filename3`, … | directory | Directories with the WAV recordings (any number; subdirectories are included, see 2.1) |
+| `wav_scan_mode` | `suffix` / `chain` | `suffix` (default): only files ending with `_0.wav`. `chain`: all `.wav` files, recognised as single file, start file or part of a chain via the header entry "nextfilename" (see 2.1) |
 | `shutdown` | `true` / `false` | `true`: the shutdown button also shuts down the computer |
 | `autovol` | number, typically `1.0` | Modulation level; only change it for unusually quiet or loud recordings |
 | `agc_interval` | `0` or seconds | `0`: automatic level adjustment once at the start of each track. Values > 0 only write additional level measurements to the log file |
@@ -730,6 +748,39 @@ python3 cohi_player_main.py
 
 The program connects to the output hardware (with STEMlab: searches for it on the network if necessary), scans the WAV directories and starts the output. The status line shows the connection state; details are written to `system_log.log`.
 
+#### 6.1.1 Running without `sudo`
+
+COHI-Player is started as a normal user – **not** with `sudo`. Older installations started it with `sudo`; this is no longer necessary and should be removed, because a program running as root on the desktop can behave unexpectedly (e.g. dialogs hidden behind other windows). Only two functions need special rights, and both work without root:
+
+- **Shutting down the computer** (`shutdown: true`): the player uses `systemctl poweroff`, which the user of the local desktop session may do. If that is refused (e.g. while a VNC or Pi Connect session is open), it uses `sudo -n shutdown -h now`, which works for users with password-free `sudo` such as `pi`. If both fail, a message asks to shut down via the system menu.
+- **Priority of the live upconverter** (COHI-Stream, COHI-Player+Stream with STEMlab or `smisdr_iq`): `cohi_stemlab_live_upconverter` raises its own priority to nice −10. Without root it needs the file capability `cap_sys_nice`, which `make caps` (or the installer) gives to this one file only. Without it, the tool runs with normal priority and writes a note to the log. In the FL2K modes `ffmpeg` / `fl2k_file` keep the normal priority without root.
+
+**Switching an existing installation from `sudo` to a normal user**
+
+1. Give the files written as root back to the user (or simply run the installer, it offers this itself):
+
+   ```bash
+   sudo chown -R $USER:$USER ~/COHIRADIA
+   ```
+
+2. Set the capability once (or run the installer with the option *C++ tools*):
+
+   ```bash
+   cd ~/COHIRADIA/COHI-Player && make caps
+   ```
+
+3. Remove `sudo` from the start command. To find where the player is started:
+
+   ```bash
+   grep -rn "cohi_player_main" ~/.config/autostart ~/.config/labwc ~/.config/wayfire.ini /etc/xdg/autostart ~/*.sh 2>/dev/null
+   ```
+
+   The installer also lists start commands with `sudo` that it finds.
+
+4. For the FL2K dongle the user must be in the group `plugdev` (default for `pi`; the installer adds it with the osmo-fl2k option).
+
+**Look of the user interface:** independent of the desktop, COHI-Player and the configuration tool `cohi_config_gui.py` always use X11 (XWayland on Raspberry Pi OS), the Qt style *Fusion* and no desktop theme (`qt5ct`) – the same look as with the former start via `sudo`. This also keeps the main window movable in front of the debug windows. To use the desktop settings instead, start it with `COHI_QT_DESKTOP=1`.
+
 ### 6.2 COHI-Player
 
 - **WAV file list** (only with `display_variant: 2`): all recordings found, with duration and source (`(1)` = `filename`, `(2)` = `filename2`, …). Clicking a line starts that recording. On the 3.5" display the name of the current recording is shown instead.
@@ -767,7 +818,7 @@ The sample rate of the recording must be supported by the output hardware; for S
 |---|---|
 | The C++ tool crashes immediately or the program reports a crash (e.g. SIGILL) | The tool was compiled on a different Raspberry Pi model. Run `make clean && make` on this device. |
 | "C++ tool not found" | The C++ tools have not been compiled yet: run `make` in the program directory. |
-| No WAV files are found | File names must end with `_0.wav` (lower case on Linux); check `filename`, `filename2`, … in `config_sdr.yaml`. |
+| No WAV files are found | With `wav_scan_mode: suffix` file names must end with `_0.wav` (lower case on Linux) – for recordings with other names set `wav_scan_mode: chain` (see 2.1); check `filename`, `filename2`, … in `config_sdr.yaml`. |
 | Crackling with STEMlab in COHI-Stream | Use `stemlab_live_sample_rate: 1250000` instead of `2500000`. |
 | Audio stutters or the player runs ahead of the sound with smiSDR / parlioSDR | The output is paced in `cohi_native_upconverter.cpp` (`PACE_LEAD_S`, default 0.100 s, and `PACE_MAX_BEHIND_S`, default 0.250 s, once in the COHI-Player and once in the COHI-Stream/Player+Stream part); for `smisdr_iq` the same values are `PACING_LEAD_S` / `PACING_MAX_BEHIND_S` in `smisdr_iq_backend.py`. A larger lead tolerates more network jitter but delays pause and track change; recompile with `make` after a change. |
 | smiSDR/parlioSDR is not reachable | Check `smisdr_address` and the ports in `config_sdr.yaml` and that the device is running; the control port is tested at program start. |
@@ -778,6 +829,9 @@ The sample rate of the recording must be supported by the output hardware; for S
 | A playlist in the M3U list stops after the first title or restarts | Make sure the station has at least two entries; for local playlists with web addresses the connection must stay available. Check the log file for the line “recognized as playlist” |
 | Standard buttons (Yes/No) remain English with `language: de` | Install `qttranslations5-l10n`. |
 | High CPU load with FL2K | Use `fl2k_upconverter: cpp`. |
+| Log: `Prioritaet nicht erhoeht (Permission denied)` | The live upconverter has no `cap_sys_nice`: run `make caps` in the program directory (after every `make`), see 6.1.1. |
+| "The computer could not be shut down (no permission)" | Neither `systemctl poweroff` nor `sudo -n shutdown` was allowed for this user, see 6.1.1. |
+| Saving the station list or the settings fails with "Permission denied" | The files still belong to root from an earlier start with `sudo`: `sudo chown -R $USER:$USER ~/COHIRADIA`, see 6.1.1. |
 
 For any problem, the log file `system_log.log` in the program directory is the first place to look (with `log_mode: append` it covers several program runs).
 
