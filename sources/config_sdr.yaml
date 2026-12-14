@@ -63,7 +63,7 @@ filename2: /home/pi/COHIRADIA/WAV
 #            directory. In a ring of chained files without a start file the
 #            file with the smallest name (natural order, "part_2" before
 #            "part_10") is used as start file.
-wav_scan_mode: suffix
+wav_scan_mode: chain
 
 # true = the shutdown button also shuts down the computer (Raspberry Pi or
 # Windows PC); with STEMlab the STEMlab is always shut down as well.
