@@ -2,6 +2,8 @@
 # COHI-Player-Universal
 # Output backend smiSDR / parlioSDR with FPGA DUC (hwconfig: smisdr_iq)
 # V1.2.6, 30.11.2026, RL81: parlioSDR operating mode (soft DUC of the ESP32 or FPGA), see smisdr_modes.py
+# V1.2.11, 25.12.2026 (CPG): parlioSDR search via mDNS (smisdr_address: auto, or if the configured
+#                            address does not answer on the control port), see parliosdr_discovery.py
 # V1.2.8, 04.12.2026: live_noise_port (broadband noise floor, UDP)
 ####################################################
 
@@ -51,6 +53,7 @@ import numpy as np
 from device_backend import DeviceBackend
 from i18n import tr
 from iq_live_mixin import IqLiveMixin
+import parliosdr_discovery
 import smisdr_modes
 
 logger = logging.getLogger(__name__)
@@ -323,6 +326,7 @@ class SmisdrIqBackend(IqLiveMixin, DeviceBackend):
         self.iq_dsp = iq_dsp
         self.duc_commands = tuple(duc_commands)
         self._device_has_modes = None           # None: not asked yet
+        self.discovered_address = None          # address found by the mDNS search
         self._soft_duc = False
         self.ref_clock_hz = float(ref_clock_hz)
         self.data_sock = None
@@ -366,12 +370,31 @@ class SmisdrIqBackend(IqLiveMixin, DeviceBackend):
     # connection
     # ------------------------------------------------------------------
     def connect_device(self, configured_address):
-        # No probe connection here: a connect + close would use up the single accept of
-        # servers that take only one connection per port (e.g. the TCP Source blocks of
-        # smisdr_sim.grc). Reachability is reported by configure_track(), which follows
-        # immediately and has to connect anyway.
+        # No probe connection to the DATA port: a connect + close would use up the single accept
+        # of servers that take only one connection per port (e.g. the TCP Source blocks of
+        # smisdr_sim.grc). Reachability of the data port is reported by configure_track(), which
+        # follows immediately and has to connect anyway.
+        # With a control port the address is checked there (fixed address) or searched via mDNS
+        # (smisdr_address: auto, or no answer) - parlioSDR announces itself as _parliosdr._tcp.
+        # With smisdr_control_port: 0 nothing is probed or searched (fixed hardware / simulator).
         logger.info("smisdr_iq: connect_device (%s, control port %s, data port %d)",
                     self.address, self.control_port or "off", self.data_port)
+        if self.control_port is not None:
+            address, error = parliosdr_discovery.resolve_address(
+                self.address, self.control_port, self.infoMessage.emit)
+            if address is None:
+                logger.error("smisdr_iq: %s:%d not reachable and no parlioSDR found: %s",
+                             self.address, self.control_port, error)
+                if error is None:
+                    self.errorOccurred.emit(tr("no parlioSDR found in the network"))
+                else:
+                    self.errorOccurred.emit(tr(
+                        "smiSDR/parlioSDR not reachable at {address}:{port} ({error})"
+                    ).format(address=self.address, port=self.control_port, error=error))
+                return None
+            if address != self.address:
+                self.discovered_address = address
+                self.address = address
         if self.control_port is None:
             logger.info("smisdr_iq: no control port configured - width/rate are not sent, the "
                         "hardware must already be set to 16 bit and 2 x the sample rate of the baseband")

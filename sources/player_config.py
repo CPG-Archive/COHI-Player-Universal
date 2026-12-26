@@ -8,6 +8,7 @@
 #   V1.2.8, 04.12.2026: live_noise_port (broadband noise floor, UDP)
 #   V1.2.10, 14.12.2026 (CPG): wav_scan_mode (suffix / chain): recognition of chained WAV files via the
 #                              header entry "nextfilename"; protection against rings of chained files
+#   V1.2.11, 25.12.2026 (CPG): save_smisdr_address() for the parlioSDR found via mDNS
 ####################################################
 
 import logging
@@ -369,19 +370,28 @@ class PlayerConfig:
     def save_host_address(self, address):
         self.host_address = address
         self._raw_config["address"] = address
+        self._save_yaml_key("address", address)
+
+    def save_smisdr_address(self, address):
+        self.smisdr_address = address
+        self._raw_config["smisdr_address"] = address
+        self._save_yaml_key("smisdr_address", address)
+
+    def _save_yaml_key(self, key, value):
+        """Replace only the line '<key>: ...' in the config file, comments stay unchanged."""
         try:
             with open(self.CONFIG_FILE, "r") as stream:
                 text = stream.read()
         except OSError as exc:
-            logger.error("%s could not be read to update the address: %s",
-                         self.CONFIG_FILE, exc)
+            logger.error("%s could not be read to update %s: %s",
+                         self.CONFIG_FILE, key, exc)
             return
 
-        new_text = replace_yaml_value(text, "address", address)
+        new_text = replace_yaml_value(text, key, value)
         if new_text is None:
-            logger.warning("key 'address:' not found in %s - appending a new line",
-                            self.CONFIG_FILE)
-            new_text = text.rstrip("\n") + f"\naddress: {address}\n"
+            logger.warning("key '%s:' not found in %s - appending a new line",
+                           key, self.CONFIG_FILE)
+            new_text = text.rstrip("\n") + f"\n{key}: {value}\n"
 
         try:
             with open(self.CONFIG_FILE, "w") as stream:

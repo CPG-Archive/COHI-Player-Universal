@@ -3,6 +3,7 @@
 # V1.0.0, 24.10.2026
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
 #   V1.2.10, 14.12.2026 (CPG): shutdown without root (systemctl poweroff / sudo -n shutdown)
+#   V1.2.11, 25.12.2026 (CPG): address of a parlioSDR found via mDNS is saved in smisdr_address
 ####################################################
 
 import logging
@@ -48,6 +49,14 @@ class SystemWorker(QObject):
 
         if address != self.config.host_address and self.config.hwconfig not in ("smisdr", "smisdr_iq"):
             self.config.save_host_address(address)
+
+        # smiSDR / parlioSDR: an address found by the mDNS search replaces a fixed smisdr_address
+        # that did not answer (as for the STEMlab); smisdr_address: auto stays auto
+        discovered = getattr(self.backend, "discovered_address", None)
+        if discovered and self.config.hwconfig in ("smisdr", "smisdr_iq"):
+            from parliosdr_discovery import is_auto_address
+            if not is_auto_address(self.config.smisdr_address) and discovered != self.config.smisdr_address:
+                self.config.save_smisdr_address(discovered)
 
         self.deviceReady.emit(address)
 

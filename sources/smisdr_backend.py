@@ -7,6 +7,8 @@
 #   V1.1.1, 11.11.2026: UDP field strength control, sferics / lightning simulation (AMWaveSynth protocol)
 #   V1.2.6, 30.11.2026: smisdr_offset (offset binary) for all DAC widths; parlioSDR operating mode (mode raw), see smisdr_modes.py
 #   V1.2.8, 04.12.2026: live_noise_port (broadband noise floor, UDP)
+#   V1.2.11, 25.12.2026 (CPG): parlioSDR search via mDNS (smisdr_address: auto, or if the
+#                              configured address does not answer), see parliosdr_discovery.py
 ####################################################
 
 # Output backend for smiSDR / parlioSDR (radiolab81), the same network
@@ -43,6 +45,7 @@ import numpy as np
 import psutil
 
 import live_streams
+import parliosdr_discovery
 from fl2k_backend import _PipeSink
 from fl2k_cpp_backend import DEFAULT_LIVE_GAIN_SHIFT, Fl2kCppBackend
 from i18n import tr
@@ -208,6 +211,7 @@ class SmisdrBackend(Fl2kCppBackend):
         self.offset_binary = bool(offset_binary)       # valid for every sample format
         self.mode_switch = bool(mode_switch)
         self._device_has_modes = None                  # None: not asked yet
+        self.discovered_address = None                 # address found by the mDNS search
         if sample_format in SMISDR_FORMATS_WIDE:
             self.upconverter_extra_args = ("--output-bits", str(sample_format))
         self._net_sock = None
@@ -246,17 +250,22 @@ class SmisdrBackend(Fl2kCppBackend):
             return None
 
         if self.control_port is not None:
-            try:
-                probe = socket.create_connection((self.address, self.control_port),
-                                                 timeout=REACHABLE_TIMEOUT_S)
-                probe.close()
-            except OSError as exc:
-                logger.error("smisdr: control port %s:%d not reachable: %s",
-                             self.address, self.control_port, exc)
-                self.errorOccurred.emit(tr(
-                    "smiSDR/parlioSDR not reachable at {address}:{port} ({error})"
-                ).format(address=self.address, port=self.control_port, error=exc))
+            # fixed address: probe the control port; auto or no answer: mDNS search (parlioSDR)
+            address, error = parliosdr_discovery.resolve_address(
+                self.address, self.control_port, self.infoMessage.emit)
+            if address is None:
+                logger.error("smisdr: %s:%d not reachable and no parlioSDR found: %s",
+                             self.address, self.control_port, error)
+                if error is None:
+                    self.errorOccurred.emit(tr("no parlioSDR found in the network"))
+                else:
+                    self.errorOccurred.emit(tr(
+                        "smiSDR/parlioSDR not reachable at {address}:{port} ({error})"
+                    ).format(address=self.address, port=self.control_port, error=error))
                 return None
+            if address != self.address:
+                self.discovered_address = address
+                self.address = address
         else:
             logger.info("smisdr: no control port configured - width/rate are not sent, "
                         "the hardware must already be set to %s", self.rate_setting)

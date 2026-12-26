@@ -159,6 +159,14 @@ fl2k_live_gain_shift: 1
 # to the data port.
 
 # IP address (or host name) of the smiSDR / parlioSDR:
+#   auto     - search the network every time (mDNS, like the STEMlab): parlioSDR announces
+#              itself as parliosdr-XXXXXX (last 6 hex digits of its MAC), with an address
+#              from the DHCP server or, without DHCP server, a link-local address 169.254.x.x;
+#              via USB (USB-NCM, no LAN cable) it is always 192.168.7.1
+#   address  - is checked first on the control port (3 s); if it does not answer, the network
+#              is searched and the address found is written here
+# Search and check need the control port (not with smisdr_control_port: 0). If several
+# parlioSDR are found, the first one by name whose address answers is taken.
 smisdr_address: 127.0.0.1
 
 # TCP ports of the device (data = sample stream, control = width/rate).

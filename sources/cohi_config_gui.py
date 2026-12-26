@@ -6,6 +6,11 @@
 # V1.2.2, 23.11.2026, RL81
 # V1.2.10, 14.12.2026, CPG: fixed Qt look independent of the desktop (qt_look.py);
 #   smaller font in fixed pixel sizes on small displays (3.5")
+# V1.2.11, 26.12.2026, CPG: message boxes always in the foreground (_message_box); before, a touch
+#   next to a box could hide it behind the frameless main window and block the program;
+#   hint "hwconfig: smisdr / smisdr_iq - please check smisdr_address ..." removed (the address
+#   of a parlioSDR is found automatically via mDNS); output hardware shown as
+#   "parlioSDR raw mode" / "parlioSDR DUC mode"
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
 ####################################################
 
@@ -17,7 +22,7 @@ from i18n import tr
 from qt_look import apply_qt_environment, apply_qt_style
 from cohi_config_setup import (
     hwconfig_options, program_variant_options, display_variant_options,
-    LIVE_VARIANTS, read_file, parse_current_values, replace_yaml_value,
+    LIVE_VARIANTS, option_display_name, read_file, parse_current_values, replace_yaml_value,
 )
 
 
@@ -59,17 +64,6 @@ def compute_stemlab_live_hint(new_hwconfig, new_program_variant, current):
                       "stemlab_live_lo_freq and stemlab_live_sample_rate in config_sdr.yaml - "
                       "this tool does NOT set these values (they depend on the actual station "
                       "list). Please add them manually afterwards.")
-    return None
-
-
-def compute_smisdr_hint(new_hwconfig):
-    if new_hwconfig == "smisdr_iq":
-        return tr("hwconfig: smisdr_iq - please check smisdr_address and the ports in "
-                  "config_sdr.yaml - this tool does NOT set these values.")
-    if new_hwconfig == "smisdr":
-        return tr("hwconfig: smisdr - please check smisdr_address, the ports and "
-                  "smisdr_sample_rate in config_sdr.yaml - this tool does NOT set "
-                  "these values.")
     return None
 
 
@@ -227,7 +221,7 @@ if _PYQT5_AVAILABLE:
             buttons = {}
             current_value = self.selections[key]
             for value, description in options:
-                btn = QPushButton(f"{value}\n{description}")
+                btn = QPushButton(f"{option_display_name(value)}\n{description}")
                 btn.setCheckable(True)
                 if self.compact:
                     # zwei Textzeilen + Innenabstand (2 x 6 px) + Rahmen (2 x 2 px) + Reserve
@@ -256,15 +250,27 @@ if _PYQT5_AVAILABLE:
                 self.current.get("fl2k_upconverter", "ffmpeg"))
             stemlab_hint = compute_stemlab_live_hint(
                 self.selections["hwconfig"], self.selections["program_variant"], self.current)
-
-            smisdr_hint = compute_smisdr_hint(self.selections["hwconfig"])
-
-            hints = [h for h in (fl2k_hint, stemlab_hint, smisdr_hint) if h]
+            hints = [h for h in (fl2k_hint, stemlab_hint) if h]
             if hints:
                 self.hint_label.setText("\n\n".join(hints))
                 self.hint_label.setVisible(True)
             else:
                 self.hint_label.setVisible(False)
+
+        def _message_box(self, icon, title, text, buttons=QMessageBox.Ok,
+                         default=QMessageBox.NoButton):
+            """Modal message box that always stays in the foreground (as in cohi_player_main.py).
+            The main window is frameless; a touch next to the box raised it above the box, and the
+            hidden modal box then blocked every input - the program looked frozen."""
+            box = QMessageBox(icon, title, text, buttons, self)
+            if default != QMessageBox.NoButton:
+                box.setDefaultButton(default)
+            box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+            box.setWindowModality(Qt.ApplicationModal)
+            box.show()
+            box.raise_()
+            box.activateWindow()
+            return box.exec_()
 
         def _on_save_clicked(self):
             new_fl2k_upconverter, _hint = compute_fl2k_upconverter_hint(
@@ -275,23 +281,22 @@ if _PYQT5_AVAILABLE:
 
             changes = compute_changes(self.current, full_selections)
             if not changes:
-                QMessageBox.information(self, tr("No changes"),
-                                         tr("No changes were made."))
+                self._message_box(QMessageBox.Information, tr("No changes"),
+                                  tr("No changes were made."))
                 return
 
-            summary = "\n".join(f"  {label}: {old}  ->  {new}" for label, _key, old, new in changes)
+            summary = "\n".join(
+                f"  {label}: {option_display_name(old)}  ->  {option_display_name(new)}"
+                for label, _key, old, new in changes)
             stemlab_hint = compute_stemlab_live_hint(
                 self.selections["hwconfig"], self.selections["program_variant"], self.current)
             message = tr("The following changes will be saved:") + f"\n\n{summary}"
             if stemlab_hint:
                 message += "\n\n" + tr("Note:") + f"\n{stemlab_hint}"
-            smisdr_hint = compute_smisdr_hint(self.selections["hwconfig"])
-            if smisdr_hint:
-                message += "\n\n" + tr("Note:") + f"\n{smisdr_hint}"
             message += "\n\n" + tr("Save now?")
 
-            reply = QMessageBox.question(
-                self, tr("Save changes?"), message,
+            reply = self._message_box(
+                QMessageBox.Question, tr("Save changes?"), message,
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if reply != QMessageBox.Yes:
                 return
@@ -302,7 +307,7 @@ if _PYQT5_AVAILABLE:
                 backup_path.write_text(self.original_text, encoding="utf-8")
                 self.config_path.write_text(new_text, encoding="utf-8")
             except OSError as exc:
-                QMessageBox.critical(self, tr("Error while saving"), str(exc))
+                self._message_box(QMessageBox.Critical, tr("Error while saving"), str(exc))
                 return
 
             info = tr("{file} has been updated.\nBackup copy: {backup}").format(
@@ -310,7 +315,7 @@ if _PYQT5_AVAILABLE:
             if not_found:
                 info += "\n\n" + tr("Warning: the following keys were not found in the file and "
                                      "must be added manually: {keys}").format(keys=", ".join(not_found))
-            QMessageBox.information(self, tr("Saved"), info)
+            self._message_box(QMessageBox.Information, tr("Saved"), info)
 
             self.original_text = new_text
             self.current = parse_current_values(new_text, self.config_path)

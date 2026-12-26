@@ -1,7 +1,7 @@
 # COHI-Player-Universal
 
 
-**Version 1.2.10** · License: [GPL-3.0](LICENSE)
+**Version 1.2.11** · License: [GPL-3.0](LICENSE)
 
 Original author: Claus Peter Gallenmiller (v1.0.0, [CPG-Archive/COHI-Player-Universal](https://github.com/CPG-Archive/COHI-Player-Universal)).
 Extensions by radiolab81:
@@ -19,13 +19,14 @@ Extensions by radiolab81:
 - **v1.2.8** (04.12.2026, RL81): broadband noise floor for the live stations on its own UDP port (`live_noise_port`, default `8890`, AMWaveSynth protocol, see 5.6); sferics: the amplitude of a lightning is limited in `cohi_native_upconverter` (protection against integer overflow)
 - **v1.2.9** (05.12.2026, RL81): noise floor: switchable ITU-R P.372 spectral tilt as optional 3rd field of the noise datagram (`SNR_DB[:BW_KHZ[:TILT]]`, see 5.6), model taken over from AMWaveSynth; without the 3rd field the noise stays white as before
 - **v1.2.10** (14.12.2026, CPG): new `wav_scan_mode: chain` – recordings with any file name are recognised as single file, start file or part of a chain via the header entry "nextfilename" (default `suffix` unchanged, see 2.1); protection against rings of chained files; COHI-Player runs without `sudo` (shutdown via `systemctl poweroff`, `make caps` for the priority of the live upconverter, see 6.1.1); fixed Qt look independent of the desktop (`qt_look.py`); confirmation dialogs always in the foreground and debug windows attached to the main window (fixes a frozen user interface)
+- **v1.2.11** (25.12.2026, CPG): parlioSDR is found automatically via mDNS (service `_parliosdr._tcp`), via LAN with DHCP or link-local address and via USB (USB-NCM); `smisdr_address: auto`, or an address that does not answer, starts the search; the address found is saved in `config_sdr.yaml` (new module `parliosdr_discovery.py`, see 5.5); the configuration tools show the output hardware as **parlioSDR raw mode** (`smisdr`) and **parlioSDR DUC mode** (`smisdr_iq`); message boxes of `cohi_config_gui.py` always in the foreground (a box hidden behind the main window blocked the program)
 
   
 COHI-Player turns a Raspberry Pi or PC into a small "broadcast station" for vintage radios. It replays recordings of complete AM broadcast bands and/or current internet radio streams on several freely selectable carrier frequencies at the same time, so that an old receiver can be tuned across the dial just like in its day. 
 
 COHI-Player is part of the COHIRADIA project. Detailed information for installation, hardware setup can be found on COHIRADIA Website.
 
-The radio frequency signal is generated either by an **STEMlab / Red Pitaya** board, by an inexpensive **FL2K USB-to-VGA dongle** (osmo-fl2k) or by a **smiSDR / parlioSDR** (radiolab81) that is fed with RF samples via the network.
+The radio frequency signal is generated either by an **STEMlab / Red Pitaya** board, by an inexpensive **FL2K USB-to-VGA dongle** (osmo-fl2k) or by a **parlioSDR** (ESP32-P4 with a parallel DAC, radiolab81 / CPG) that is fed via LAN or USB, either with finished RF samples (raw mode) or with the I/Q baseband, which the ESP32 mixes up to the carrier itself (DUC mode). The older smiSDR (Raspberry Pi SMI) is still supported with the same settings.
 
 The COHI-Player-Universal does not need any manual interaction for loading or starting the playback of a spectrum file. It starts automatically to play all spectrum wav files stored on an USB stick or any internal directory. Thus, it is an ideal source to simulate antenna signals for historic radio receivers in large collections or museums.
 
@@ -96,8 +97,8 @@ Combines both: a band recording plus live stream carriers. On the small 3.5" dis
 | `fl2k` | `cpp` (compiled C++ tool, recommended) | ✔ | ✔ | ✔ |
 | `fl2k` | `native` (Python/NumPy) | ✔ | – | – |
 | `fl2k` | `ffmpeg` | ✔ | – | – |
-| `smisdr` | – (always the compiled C++ tool) | ✔ | ✔ | ✔ |
-| `smisdr_iq` | – (upconversion in the FPGA of the device) | ✔ | ✔ | ✔ |
+| `smisdr` (parlioSDR raw mode) | – (always the compiled C++ tool) | ✔ | ✔ | ✔ |
+| `smisdr_iq` (parlioSDR DUC mode) | – (upconversion in the ESP32 or in the FPGA of the device) | ✔ | ✔ | ✔ |
 
 ### 2.5 Realistic propagation: band openings, skywave and thunderstorms
 
@@ -144,7 +145,8 @@ What you get:
 - RF output, one of:
   - **STEMlab 125-14 / Red Pitaya** with the COHI STEMlab firmware image (see 4.5), connected via Ethernet
   - **FL2K USB-to-VGA dongle** (chip FL2000), used with osmo-fl2k
-  - **smiSDR / parlioSDR** ([smisdr](https://github.com/radiolab81/smisdr) / [parliosdr](https://github.com/radiolab81/parliosdr)), connected via Ethernet (see 5.5); with the FPGA DUC gateware in the I/Q baseband mode (`smisdr_iq`, see 5.5.1) for all three program variants
+  - **parlioSDR** ([parliosdr](https://github.com/radiolab81/parliosdr), ESP32-P4 with a 14 bit DAC such as the AD9744), connected via LAN or USB, found automatically (see 5.5): **raw mode** (`hwconfig: smisdr`, finished RF samples, see 5.5) or **DUC mode** (`hwconfig: smisdr_iq`, I/Q baseband, the ESP32 mixes it up, see 5.5.1), both for all three program variants
+  - **smiSDR** ([smisdr](https://github.com/radiolab81/smisdr), Raspberry Pi with SMI interface, optionally with FPGA DUC gateware), connected via Ethernet, same settings as parlioSDR
 - Internet connection (only for COHI-Stream / COHI-Player+Stream). It is stronly recommended to use a wired LAN connection to avoid dropouts in the sound signal.
 
 ### 3.2 Operating systems
@@ -154,7 +156,7 @@ What you get:
 | COHI-Player with STEMlab | ✔ | ✔ |
 | COHI-Player with FL2K (`ffmpeg` or `native`) | ✔ | ✔ |
 | COHI-Player with FL2K (`cpp`) | ✔ | – |
-| COHI-Player with smiSDR / parlioSDR | ✔ | ✔ |
+| COHI-Player with parlioSDR / smiSDR | ✔ | ✔ |
 | COHI-Stream, COHI-Player+Stream | ✔ | – |
 | Configuration tools | ✔ | ✔ |
 
@@ -409,6 +411,8 @@ python3 cohi_config_gui.py
 python3 cohi_config_setup.py
 ```
 
+The output hardware is offered as `stemlab`, `fl2k`, **parlioSDR raw mode** (ESP32-P4 via LAN or USB, 5 / 10 MS/s; stored as `hwconfig: smisdr`) and **parlioSDR DUC mode** (ESP32-P4 via LAN or USB, baseband I/Q, in-band signaling; stored as `hwconfig: smisdr_iq`). A smiSDR uses the same two entries. The address of a parlioSDR needs no setting, it is found automatically (see 5.5).
+
 Both tools accept the path to a different configuration file as an optional argument. If a live stream mode is selected together with FL2K, the upconverter is set to `cpp` (the terminal version asks first).
 
 ### 5.2 Settings in `config_sdr.yaml`
@@ -418,7 +422,7 @@ Both tools accept the path to a different configuration file as an optional argu
 | Key | Values | Meaning |
 |---|---|---|
 | `language` | `en` / `de` / `auto` | Language of the user interface, see 5.3 |
-| `hwconfig` | `stemlab` / `fl2k` / `smisdr` / `smisdr_iq` | Output hardware |
+| `hwconfig` | `stemlab` / `fl2k` / `smisdr` / `smisdr_iq` | Output hardware (`smisdr` = parlioSDR raw mode, `smisdr_iq` = parlioSDR DUC mode; also for smiSDR) |
 | `program_variant` | `COHI-Player` / `COHI-Stream` / `COHI-Player+Stream` | Program mode |
 | `display_variant` | `1` / `2` | `1` = 3.5" display (480×320), `2` = 7" or larger |
 | `filename`, `filename2`, `filename3`, … | directory | Directories with the WAV recordings (any number; subdirectories are included, see 2.1) |
@@ -452,7 +456,7 @@ In COHI-Player+Stream the LO frequency and sample rate are taken from the WAV re
 
 | Key | Meaning |
 |---|---|
-| `smisdr_address` | IP address or host name of the device (default `127.0.0.1`) |
+| `smisdr_address` | IP address or host name of the device (default `127.0.0.1`). `auto` (or empty / `0.0.0.0`) = search a parlioSDR via mDNS at every start; with a fixed address that does not answer, the player also searches and saves the address found, see "parlioSDR: automatic discovery" in 5.5 |
 | `smisdr_data_port`, `smisdr_control_port` | TCP ports for the sample stream (default `1234`) and the width/rate commands (default `5000`). `smisdr_control_port: 0` switches the control port off, see 5.5 |
 | `smisdr_sample_rate` | Output sample rate in MSps: `5`, `10`, `12.5` or `auto` (the lowest of these rates at which the recording fits) |
 | `smisdr_format` | `8` = 8 bit native (int8), `816` = 8 bit values in 16 bit words (int16, little endian), `10` / `12` / `14` = DAC with 10 / 12 / 14 bit as int16 (little endian, full scale ±511 / ±2047 / ±8191), see 5.5 |
@@ -562,7 +566,7 @@ Notes:
 
 The list can be loaded, edited and saved directly in the program (buttons *Load*, *Save*, *Edit*). The program remembers the last list used and loads it again at the next start; `live_stations_file` is only used if no list has been loaded before. Faulty lines are skipped and noted in the log file.
 
-### 5.5 smiSDR / parlioSDR (and fl2k_tcp)
+### 5.5 parlioSDR raw mode / smiSDR (and fl2k_tcp)
 
 With `hwconfig: smisdr` COHI-Player feeds a [smiSDR / parlioSDR](https://github.com/radiolab81/smisdr) with ready-made RF samples, using the same network interface as the COHIRADIAStreamer (classic mode, not the I/Q in-band mode):
 
@@ -572,6 +576,22 @@ With `hwconfig: smisdr` COHI-Player feeds a [smiSDR / parlioSDR](https://github.
 The digital upconversion is done by the same C++ tool as for FL2K (`cohi_native_upconverter`, compile with `make`), which is started with a target rate of exactly 5, 10 or 12.5 MHz. Without the new option `--output-bits` the tool behaves exactly as before (8 bit, byte-identical output, also for FL2K); only for `smisdr_format: 10`, `12` and `14` the player adds `--output-bits 10|12|14`. All three program modes (COHI-Player, COHI-Stream, COHI-Player+Stream) are supported; on Windows only COHI-Player.
 
 Which rate is possible depends on the recording: the highest signal frequency (centre frequency + sample rate / 2) must lie below 95 % of the Nyquist frequency of the output rate, i.e. below approx. 2.4 MHz at 5 MSps, 4.75 MHz at 10 MSps and 5.9 MHz at 12.5 MSps. Longwave and mediumwave recordings need only 5 MSps. If the recording does not fit the configured rate, an error is shown; `smisdr_sample_rate: auto` chooses the rate automatically.
+
+**parlioSDR: automatic discovery.** parlioSDR announces itself via mDNS as `parliosdr-XXXXXX.local` (the last six hex digits of its Ethernet MAC) with the service `_parliosdr._tcp` (TXT: `data`, `ctrl`, `mode`, `bits`). It is reachable via LAN with a DHCP address, without a router via a link-local address `169.254.x.x` (appears approx. 9 s after the link, stays the same after a reboot) and, without a LAN cable, via USB (USB-NCM, the ESP32 has `192.168.7.1` and gives the host `192.168.7.2` via DHCP). Before the start the player tests the control port of `smisdr_address`:
+
+- answers → the address is used as is,
+- `auto` (or empty / `0.0.0.0`) → search for 2 s; the first board (by name) with an announced address that answers on the control port is used, the setting stays `auto`,
+- fixed address that does not answer → the same search; the address found is written to `smisdr_address` in `config_sdr.yaml`.
+
+With `smisdr_control_port: 0` no search takes place (behaviour as before). The search needs the Python package `zeroconf` (in `requirements.txt`). For USB on a Raspberry Pi with NetworkManager, the interface `usb0` needs a DHCP profile of its own once, otherwise an existing link-local profile can take it over:
+
+```bash
+sudo nmcli connection add type ethernet ifname usb0 con-name parlioSDR-USB \
+     ipv4.method auto ipv4.never-default yes ipv6.method link-local \
+     connection.autoconnect-priority 50
+```
+
+Hardware and wiring of the USB variant: see the README of parlioSDR.
 
 **parlioSDR: operating mode.** parlioSDR has two modes on its control port: `mode duc` (the ESP32 mixes the I/Q stream up in software and replaces the FPGA) and `mode raw` (the stream goes 1:1 to the DAC: finished RF samples, or I/Q with in-band signalling for a real FPGA behind the ESP32). The player asks `mode` and switches by itself, *before* it opens the data connection (a switch ends a running data connection; the answer comes after the switch is complete, `mode raw` can take up to 3 s):
 
@@ -600,7 +620,7 @@ With `10`, `12` and `14`, `cohi_native_upconverter --output-bits N` scales the a
 
 Notes on the wide formats:
 
-- **Data rate:** two bytes per sample (also for `816`), i.e. 10 / 20 / 25 MByte/s (80 / 160 / 200 Mbit/s) at 5 / 10 / 12.5 MSps. Fast Ethernet (100 Mbit/s) is only sufficient at 5 MSps; at 10 and 12.5 MSps a Gigabit connection is required.
+- **Data rate:** two bytes per sample (also for `816`), i.e. 10 / 20 / 25 MByte/s (80 / 160 / 200 Mbit/s) at 5 / 10 / 12.5 MSps. Fast Ethernet (100 Mbit/s) is only sufficient at 5 MSps; at 10 and 12.5 MSps a Gigabit connection is required. A parlioSDR takes approx. 11 MiB/s via LAN and approx. 16.7 MiB/s via USB: with `10` / `12` / `14` bit up to 5 MSps, at 10 MSps only with `smisdr_format: 8` (one byte per sample).
 - **Resolution of the signal:** measurements of the existing DSP chain (interpolation, FIR filter, mixer) with a 1 MHz test carrier at 5 MSps showed an SNR of approx. 59 dB (8 bit), 64 dB (10 bit) and 65 dB (12 and 14 bit) in a 200 kHz band around the carrier, and a spurious-free range of approx. 70 dB. Beyond 10 bit the output quantisation therefore is no longer the limiting factor; the remaining limit comes from the existing DSP chain (most likely the interpolation/filter structure - a finer sine table made no difference in a test). 12 and 14 bit DACs can be driven with their full word width, but the signal does not get 12 or 14 bit of dynamic range from that.
 
 **fl2k_tcp as a “fake” smiSDR/parlioSDR**: While the COHI Player's pure fl2k mode uses the fl2k_file playback process, a remote or local fl2k_tcp process from the osmo-fl2k package can be used as a “fake” smiSDR/parlioSDR for testing purpose. All methods using raw RF samples over TCP/IP.
@@ -653,9 +673,9 @@ sudo fl2k_tcp -s 10000000 -p 1235
 
 ```
 
-#### 5.5.1 smiSDR / parlioSDR with FPGA DUC: baseband I/Q (`hwconfig: smisdr_iq`)
+#### 5.5.1 parlioSDR DUC mode / smiSDR with FPGA DUC: baseband I/Q (`hwconfig: smisdr_iq`)
 
-For devices with the DUC gateware ([smisdr/gateware](https://github.com/radiolab81/smisdr/tree/main/gateware), smiSDR, parlioSDR, rmiiSDR) the player does not send ready-made RF samples, but only the **I/Q baseband at its own sample rate**. NCO, rate conversion and mixing to the RF carrier are done by the FPGA. The host needs no `cohi_native_upconverter`, and the network data rate is only that of the baseband (250 kSps → approx. 8 MBit/s). All three program variants are supported:
+In this mode the player does not send ready-made RF samples, but only the **I/Q baseband at its own sample rate**. NCO, rate conversion and mixing to the RF carrier are done by the device: on a **parlioSDR** by the ESP32 itself (soft DUC, `mode duc`, chosen automatically, see "parlioSDR: operating mode" in 5.5), on devices with the DUC gateware ([smisdr/gateware](https://github.com/radiolab81/smisdr/tree/main/gateware), smiSDR, rmiiSDR, parlioSDR with FPGA) by the FPGA. The host needs no `cohi_native_upconverter`, and the network data rate is only that of the baseband (250 kSps → approx. 8 MBit/s). All three program variants are supported:
 
 | Variant | Source of the baseband | NCO / input rate of the DUC |
 |---|---|---|

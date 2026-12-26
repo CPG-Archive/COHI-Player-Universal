@@ -2,6 +2,9 @@
 ####################################################
 # COHI-Player-Universal
 # V1.0.0, 24.10.2026
+# V1.2.11, 26.12.2026, CPG: output hardware shown as "parlioSDR raw mode" / "parlioSDR DUC mode"
+#   (config values smisdr / smisdr_iq unchanged); hint "please check smisdr_address ..." removed
+#   (the address of a parlioSDR is found automatically via mDNS)
 # Author: Claus Peter Gallenmiller, cpg-radio@gmx.de
 ####################################################
 
@@ -25,9 +28,21 @@ def hwconfig_options():
     return [
         ("stemlab", tr("STEMlab (Red Pitaya)")),
         ("fl2k", tr("FL2K (USB VGA dongle as improvised RF transmitter)")),
-        ("smisdr", tr("smiSDR / parlioSDR (Raspberry SMI or ESP32-P4 via network, 5 / 12.5 MSps)")),
-        ("smisdr_iq", tr("smiSDR / parlioSDR with FPGA DUC (baseband I/Q, in-band signaling)")),
+        ("smisdr", tr("ESP32-P4 via LAN or USB (5 / 10 MS/s)")),
+        ("smisdr_iq", tr("ESP32-P4 via LAN or USB (baseband I/Q, in-band signaling)")),
     ]
+
+
+# Name shown instead of the config value (first line of the button / menu entry). The values
+# smisdr / smisdr_iq stay in config_sdr.yaml; parlioSDR is the main device for both.
+OPTION_DISPLAY_NAMES = {
+    "smisdr": "parlioSDR raw mode",
+    "smisdr_iq": "parlioSDR DUC mode",
+}
+
+
+def option_display_name(value):
+    return OPTION_DISPLAY_NAMES.get(value, str(value))
 
 
 def program_variant_options():
@@ -85,7 +100,7 @@ def ask_choice(title, options, current_value):
     print(f"\n--- {title} ---")
     for i, (value, description) in enumerate(options, start=1):
         marker = tr("  <- current") if value == current_value else ""
-        print(f"  {i}) {value} - {description}{marker}")
+        print(f"  {i}) {option_display_name(value)} - {description}{marker}")
     while True:
         raw = input(tr("Selection [1-{count}, Enter = keep unchanged]: ").format(count=len(options))).strip()
         if raw == "":
@@ -169,19 +184,6 @@ def main():
                 "manually afterwards - see the comments at the relevant place in the file."
             ).format(file=config_path)
 
-    smisdr_hint = None
-    if new_hwconfig == "smisdr":
-        smisdr_hint = tr(
-            "NOTE: hwconfig: smisdr - please check smisdr_address, the ports and "
-            "smisdr_sample_rate in {file} - this tool does NOT set these values."
-        ).format(file=config_path)
-
-    if new_hwconfig == "smisdr_iq":
-        smisdr_hint = tr(
-            "NOTE: hwconfig: smisdr_iq - please check smisdr_address and the ports in {file} "
-            "- this tool does NOT set these values."
-        ).format(file=config_path)
-
     print("\n" + "=" * 64)
     print(" " + tr("Summary"))
     print("=" * 64)
@@ -195,17 +197,14 @@ def main():
     changed_keys = [label for label, old, new in pending if str(old) != str(new)]
     for label, old, new in pending:
         if str(old) != str(new):
-            print(f"  {label}: {old}  ->  {new}")
+            print(f"  {label}: {option_display_name(old)}  ->  {option_display_name(new)}")
         else:
-            print("  " + tr("{label}: {old}  (unchanged)").format(label=label, old=old))
+            print("  " + tr("{label}: {old}  (unchanged)").format(label=label, old=option_display_name(old)))
 
     if fl2k_upconverter_hint:
         print(f"\n{fl2k_upconverter_hint}")
     if stemlab_live_hint:
         print(f"\n{stemlab_live_hint}")
-    if smisdr_hint:
-        print(f"\n{smisdr_hint}")
-
     if not changed_keys:
         print("\n" + tr("No changes were made."))
         return

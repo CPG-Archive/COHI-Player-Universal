@@ -85,6 +85,9 @@ TEXTS = {
     "no response from {address}, searching network ...":
         "keine Antwort von {address}, durchsuche das Netzwerk ...",
     "STEMlab found: {address}": "STEMlab gefunden: {address}",
+    "parlioSDR found: {address}": "parlioSDR gefunden: {address}",
+    "no parlioSDR found in the network": "kein parlioSDR im Netzwerk gefunden",
+    "no announced address answers": "keine der angemeldeten Adressen antwortet",
     "connection kept unchanged": "Verbindung unverändert beibehalten",
     "no connection to the STEMlab - server could not be started":
         "keine Verbindung zum STEMlab - Server konnte nicht gestartet werden",
@@ -348,12 +351,10 @@ TEXTS = {
         "LO-Frequenz/Samplerate dieser Liste wirken erst nach einem Neustart",
     "This station has {count} entries from an M3U list (first one shown). Keep the URL unchanged to keep the playlist; a different URL replaces it.":
         "Dieser Sender hat {count} Einträge aus einer M3U-Liste (der erste ist angezeigt). URL unverändert lassen, um die Playlist zu behalten; eine andere URL ersetzt sie.",
-    'smiSDR / parlioSDR (Raspberry SMI or ESP32-P4 via network, 5 / 12.5 MSps)':
-        'smiSDR / parlioSDR (Raspberry SMI oder ESP32-P4 über das Netzwerk, 5 / 12,5 MS/s)',
-    'NOTE: hwconfig: smisdr - please check smisdr_address, the ports and smisdr_sample_rate in {file} - this tool does NOT set these values.':
-        'HINWEIS: hwconfig: smisdr - bitte smisdr_address, die Ports und smisdr_sample_rate in {file} prüfen - dieses Programm setzt diese Werte NICHT.',
-    'hwconfig: smisdr - please check smisdr_address, the ports and smisdr_sample_rate in config_sdr.yaml - this tool does NOT set these values.':
-        'hwconfig: smisdr - bitte smisdr_address, die Ports und smisdr_sample_rate in config_sdr.yaml prüfen - dieses Programm setzt diese Werte NICHT.',
+    'ESP32-P4 via LAN or USB (5 / 10 MS/s)':
+        'ESP32-P4 über LAN oder USB (5 / 10 MS/s)',
+    'ESP32-P4 via LAN or USB (baseband I/Q, in-band signaling)':
+        'ESP32-P4 über LAN oder USB (Basisband-I/Q, In-Band-Signalisierung)',
     'smiSDR/parlioSDR not reachable at {address}:{port} ({error})':
         'smiSDR/parlioSDR nicht erreichbar unter {address}:{port} ({error})',
     'smiSDR/parlioSDR control port {address}:{port} did not accept the width/rate command':
@@ -374,12 +375,6 @@ TEXTS = {
         'beende cohi_native_upconverter ...',
     'smisdr output stopped':
         'smisdr-Ausgabe beendet',
-    'smiSDR / parlioSDR with FPGA DUC (baseband I/Q, in-band signaling)':
-        'smiSDR / parlioSDR mit FPGA-DUC (Basisband-I/Q, In-Band-Signalisierung)',
-    'NOTE: hwconfig: smisdr_iq - please check smisdr_address and the ports in {file} - this tool does NOT set these values.':
-        'HINWEIS: hwconfig: smisdr_iq - bitte smisdr_address und die Ports in {file} prüfen - dieses Programm setzt diese Werte NICHT.',
-    'hwconfig: smisdr_iq - please check smisdr_address and the ports in config_sdr.yaml - this tool does NOT set these values.':
-        'hwconfig: smisdr_iq - bitte smisdr_address und die Ports in config_sdr.yaml prüfen - dieses Programm setzt diese Werte NICHT.',
     'recording (up to {edge} Hz) is above the usable range of the DUC ({limit} Hz) - check smisdr_iq_ref_clock':
         'Aufnahme (bis {edge} Hz) liegt oberhalb des nutzbaren Bereichs des DUC ({limit} Hz) - bitte smisdr_iq_ref_clock prüfen',
     'smisdr_iq output started (NCO {freq} Hz, I/Q {rate} kSps, DUC in the FPGA)':
